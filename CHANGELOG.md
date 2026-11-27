@@ -9,6 +9,15 @@ anything may change between releases.
 
 ### Fixed
 
+- `bar`: installing and updating stopped at "Checking the bar hooks" on
+  Omarchy 4.6, whose bar no longer has the hover strip and the center
+  sections' `boxStart` two hooks were anchored on. Both hooks follow the new bar.
+- `glass`: the Hyprland plugin (window glass and the selection light) builds
+  for Hyprland 0.57, which moved windows' class, opacity, rounding and
+  decorations into separate parts, hands render passes a render context, and
+  replaced the hyprctl command and event APIs.
+- Tests: the pass-through test reads Omarchy 4.6's new place for the
+  per-monitor workspace blocks (`omarchy/monitors/workspaces`).
 - Switching off a module that nothing depends on failed from the app (and
   from any script): `kinetic` read an empty line as a dependent module and
   stopped to ask about it, with no terminal to ask on.

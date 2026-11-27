@@ -30,12 +30,16 @@
 #define WLR_USE_UNSTABLE
 
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/Workspace.hpp>
+#include <hyprland/src/workspace/HLWorkspace.hpp>
 #include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/desktop/state/WindowState.hpp>
-#include <hyprland/src/desktop/view/Window.hpp>
+#include <hyprland/src/desktop/view/window/Window.hpp>
+#include <hyprland/src/desktop/view/window/WindowMetadata.hpp>
+#include <hyprland/src/desktop/view/window/WindowPresentation.hpp>
+#include <hyprland/src/render/WindowRenderPresentation.hpp>
+#include <hyprland/src/render/Context.hpp>
 #include <hyprland/src/event/EventBus.hpp>
-#include <hyprland/src/managers/EventManager.hpp>
+#include <hyprland/src/ipc/s2/S2.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopTimer.hpp>
 #include <hyprland/src/output/Monitor.hpp>
@@ -203,8 +207,8 @@ static bool matchesApp(PHLWINDOW w) {
     for (auto const& a : S.apps) {
         if (a.ends_with('*')) {
             auto p = a.substr(0, a.size() - 1);
-            if (w->m_class.starts_with(p) || w->m_initialClass.starts_with(p)) return true;
-        } else if (w->m_class == a || w->m_initialClass == a)
+            if (w->metadata().appID().starts_with(p) || w->metadata().initialAppID().starts_with(p)) return true;
+        } else if (w->metadata().appID() == a || w->metadata().initialAppID() == a)
             return true;
         if (w->m_ruleApplicator && w->m_ruleApplicator->m_tagKeeper.isTagged(a)) return true;
     }
@@ -214,18 +218,27 @@ static bool matchesApp(PHLWINDOW w) {
 static bool coversWindow(PHLWINDOW w) {
     if (!glassOn() || !validMapped(w) || w->isHidden()) return false;
     if (S.glass == "all") return true;
-    if (S.glass == "floating") return w->m_isFloating;
-    return w->alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE) <= 0.951f || matchesApp(w);
+    if (S.glass == "floating") return w->isFloating();
+    return w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE) <= 0.951f || matchesApp(w);
 }
 
-// Where Hyprland draws the window this frame: monitor-local logical px.
-static CBox windowBoxLocal(PHLWINDOW w, PHLMONITOR m) {
-    auto       pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-    auto       sz  = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-    const auto ws  = w->m_workspace;
-    if (ws && !w->m_pinned) pos = pos + ws->m_renderOffset->value();
-    pos = pos + w->m_floatingOffset;
-    return CBox{pos.x - m->m_position.x, pos.y - m->m_position.y, sz.x, sz.y};
+static bool isUrgent(PHLWINDOW w) {
+    return (bool)(w->m_hints & Desktop::View::WINDOW_HINT_URGENT);
+}
+
+// Where Hyprland draws the window, global logical px: its box moved by the
+// workspace's slide (none when pinned) and its floating offset, as Hyprland
+// works them out for this frame (renderPresentation).
+static CBox windowBoxGlobal(PHLWINDOW w, const Render::SWindowRenderPresentation& p) {
+    auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + p.workspaceOffset + p.floatingOffset;
+    auto sz  = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
+    return CBox{pos.x, pos.y, sz.x, sz.y};
+}
+
+// The same, monitor-local.
+static CBox windowBoxLocal(PHLWINDOW w, PHLMONITOR m, const Render::SWindowRenderPresentation& p) {
+    auto b = windowBoxGlobal(w, p);
+    return CBox{b.x - m->m_position.x, b.y - m->m_position.y, b.w, b.h};
 }
 
 // The same box in the frame's pixels (y down, the monitor's transform applied),
@@ -436,7 +449,7 @@ static void widenDamage(PHLMONITOR m) {
     if (pending.empty()) return;
     for (auto const& w : Desktop::windowState()->windows()) {
         if (!coversWindow(w) || !g_pHyprRenderer->shouldRenderWindow(w, m)) continue;
-        CBox px = windowBoxLocal(w, m).scale(m->m_scale).expand(glassMarginPx()).round();
+        CBox px = windowBoxLocal(w, m, w->presentation().renderPresentation()).scale(m->m_scale).expand(glassMarginPx()).round();
         if (!pending.copy().intersect(px).empty()) m->addDamage(px);
     }
 }
@@ -444,7 +457,7 @@ static void widenDamage(PHLMONITOR m) {
 // ---------------------------------------------------------------- the light
 
 static float lightTarget(PHLWINDOW w, PHLWINDOW focused) {
-    if (S.urgent && w->m_isUrgent) return 1;
+    if (S.urgent && isUrgent(w)) return 1;
     if (w == focused) return 1;
     return S.light == "all" ? S.unfocused : 0;
 }
@@ -455,18 +468,14 @@ static bool lightAnimated() {
 
 static float lightWeight(const SLit& l, PHLWINDOW w) {
     float a = l.alpha * S.strength;
-    if (w->m_workspace && !w->m_pinned) a *= w->m_workspace->m_alpha->value();
-    a *= w->alphaValue(Desktop::View::WINDOW_ALPHA_FADE);
+    a *= w->presentation().renderPresentation().workspaceAlpha;
+    a *= w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_FADE);
     return a;
 }
 
 // The light's whole area, global logical px.
 static CBox lightBox(PHLWINDOW w) {
-    auto pos = w->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-    auto sz  = w->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
-    if (w->m_workspace && !w->m_pinned) pos = pos + w->m_workspace->m_renderOffset->value();
-    pos = pos + w->m_floatingOffset;
-    return CBox{pos.x, pos.y, sz.x, sz.y}.expand(S.outside + S.edge + 2);
+    return windowBoxGlobal(w, w->presentation().renderPresentation()).expand(S.outside + S.edge + 2);
 }
 
 // Advances the fades and keeps the list in step with the windows; damages what changed.
@@ -507,14 +516,14 @@ static bool stepLights() {
         else
             moving = true;
         float weight = lightWeight(l, w);
-        CBox  box    = weight > 0.003f || (S.urgent && w->m_isUrgent) ? lightBox(w) : CBox{};
+        CBox  box    = weight > 0.003f || (S.urgent && isUrgent(w)) ? lightBox(w) : CBox{};
         if (box != l.lastBox || std::fabs(weight - l.lastWeight) > 0.001f) {
             if (l.lastBox.w > 0) g_pHyprRenderer->damageBox(l.lastBox);
             if (box.w > 0) g_pHyprRenderer->damageBox(box);
             l.lastBox    = box;
             l.lastWeight = weight;
         }
-        moving |= S.urgent && w->m_isUrgent;
+        moving |= S.urgent && isUrgent(w);
     }
     return moving;
 }
@@ -538,7 +547,7 @@ static void scheduleTick() {
         g_tick->updateTimeout(std::chrono::milliseconds(33));
 }
 
-static void drawLights(PHLMONITOR m, int fbw, int fbh) {
+static void drawLights(Render::CRenderContext& ctx, PHLMONITOR m, int fbw, int fbh) {
     if (!lightOn() || g_lit.empty()) return;
     float gain = soundGain();
     float tsec = std::chrono::duration<float>(Time::steadyNow() - g_start).count();
@@ -557,29 +566,29 @@ static void drawLights(PHLMONITOR m, int fbw, int fbh) {
     g_pHyprOpenGL->setCapStatus(GL_BLEND, true);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR); // screen: light adds up but never clips
 
-    const auto& damage = g_pHyprRenderer->m_renderData.damage;
+    const auto& damage = ctx.m_data.damage;
     int         index  = 0;
     for (auto& l : g_lit) {
         auto w = l.window.lock();
         if (!w || !g_pHyprRenderer->shouldRenderWindow(w, m)) continue;
         float weight = lightWeight(l, w);
-        bool  urg    = S.urgent && w->m_isUrgent;
+        bool  urg    = S.urgent && isUrgent(w);
         if (weight < 0.003f && !urg) continue;
-        CBox win = toFB(windowBoxLocal(w, m), m);
+        CBox win = toFB(windowBoxLocal(w, m, w->presentation().renderPresentation()), m);
         if (win.w < 1 || win.h < 1) continue;
         float pad  = (S.outside + S.edge + 2) * sc;
         CBox  quad = win.copy().expand(pad);
-        float rad  = std::min((float)w->rounding() * sc, (float)std::min(win.w, win.h) * 0.5f);
+        float rad  = std::min((float)w->presentation().rounding() * sc, (float)std::min(win.w, win.h) * 0.5f);
         glUniform4f(lu[0], quad.x, quad.y, quad.w, quad.h);
         glUniform4f(lu[2], win.x + win.w / 2, win.y + win.h / 2, win.w / 2, win.h / 2);
         glUniform1f(lu[3], rad);
-        glUniform1f(lu[12], std::max(1.f, w->roundingPower()));
+        glUniform1f(lu[12], std::max(1.f, w->presentation().roundingPower()));
         glUniform1f(lu[4], weight);
         glUniform1f(lu[5], urg ? 1.f : 0.f);
         glUniform1f(lu[6], (float)index++);
         // damage is in untransformed monitor px; scissor() transforms each rect
         for (auto const& r : damage.copy().getRects()) {
-            g_pHyprOpenGL->scissor(&r);
+            g_pHyprOpenGL->scissor(ctx, &r);
             drawQuad(sh);
         }
     }
@@ -592,20 +601,20 @@ static void drawLights(PHLMONITOR m, int fbw, int fbh) {
 // bends and frosts them with the wallpaper, as it would a light behind glass.
 class CLightPass : public IPassElement {
   public:
-    std::vector<UP<IPassElement>> draw() override {
-        auto m  = g_pHyprRenderer->m_renderData.pMonitor.lock();
-        auto fb = g_pHyprRenderer->m_renderData.currentFB;
+    std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override {
+        auto m  = ctx.m_data.pMonitor.lock();
+        auto fb = ctx.m_data.currentFB;
         if (!m || !fb || !ensureShaders()) return {};
         const int fbw = (int)fb->m_size.x, fbh = (int)fb->m_size.y;
         if (fbw < 1 || fbh < 1) return {};
         g_pHyprOpenGL->setViewport(0, 0, fbw, fbh);
-        drawLights(m, fbw, fbh);
+        drawLights(ctx, m, fbw, fbh);
         return {};
     }
-    bool needsLiveBlur() override {
+    bool needsLiveBlur(Render::CRenderContext&) override {
         return false;
     }
-    bool needsPrecomputeBlur() override {
+    bool needsPrecomputeBlur(Render::CRenderContext&) override {
         return false;
     }
     const char* passName() override {
@@ -618,14 +627,19 @@ class CLightPass : public IPassElement {
 
 class CKineticGlass;
 
+// Into the pass the frame is building (a nested draw has its own).
+static void addPass(Render::CRenderContext& ctx, UP<IPassElement>&& e) {
+    (ctx.m_currentPass ? *ctx.m_currentPass : ctx.m_pass).add(std::move(e));
+}
+
 class CGlassPass : public IPassElement {
   public:
-    CGlassPass(PHLWINDOWREF w, float a) : m_window(w), m_a(a) {}
-    std::vector<UP<IPassElement>> draw() override;
-    bool                          needsLiveBlur() override {
+    CGlassPass(PHLWINDOWREF w, float a, const Render::SWindowRenderPresentation& p) : m_window(w), m_a(a), m_p(p) {}
+    std::vector<UP<IPassElement>> draw(Render::CRenderContext& ctx) override;
+    bool                          needsLiveBlur(Render::CRenderContext&) override {
         return false;
     }
-    bool needsPrecomputeBlur() override {
+    bool needsPrecomputeBlur(Render::CRenderContext&) override {
         return false;
     }
     const char* passName() override {
@@ -634,26 +648,27 @@ class CGlassPass : public IPassElement {
     ePassElementType type() override {
         return EK_CUSTOM;
     }
-    std::optional<CBox> boundingBox() override {
+    std::optional<CBox> boundingBox(Render::CRenderContext& ctx) override {
         auto w = m_window.lock();
-        auto m = g_pHyprRenderer->m_renderData.pMonitor.lock();
+        auto m = ctx.m_data.pMonitor.lock();
         if (!w || !m) return std::nullopt;
-        return windowBoxLocal(w, m);
+        return windowBoxLocal(w, m, m_p);
     }
 
   private:
-    PHLWINDOWREF m_window;
-    float        m_a = 1;
+    PHLWINDOWREF                      m_window;
+    float                             m_a = 1;
+    Render::SWindowRenderPresentation m_p;
 };
 
-std::vector<UP<IPassElement>> CGlassPass::draw() {
+std::vector<UP<IPassElement>> CGlassPass::draw(Render::CRenderContext& ctx) {
     auto w  = m_window.lock();
-    auto m  = g_pHyprRenderer->m_renderData.pMonitor.lock();
-    auto fb = g_pHyprRenderer->m_renderData.currentFB;
+    auto m  = ctx.m_data.pMonitor.lock();
+    auto fb = ctx.m_data.currentFB;
     if (!w || !m || !fb || !ensureShaders()) return {};
     const int fbw = (int)fb->m_size.x, fbh = (int)fb->m_size.y;
 
-    CBox win = toFB(windowBoxLocal(w, m), m);
+    CBox win = toFB(windowBoxLocal(w, m, m_p), m);
     if (win.w < 2 || win.h < 2) return {};
 
     // copy what is behind the window right now (everything under it is drawn)
@@ -678,10 +693,10 @@ std::vector<UP<IPassElement>> CGlassPass::draw() {
     }
 
     // the window's own opacity is not the glass's: only its fades are
-    float opacity = std::max(0.01f, w->alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE));
+    float opacity = std::max(0.01f, w->presentation().alphaValue(Desktop::View::WINDOW_ALPHA_ACTIVE));
     float alpha   = std::clamp(m_a / opacity, 0.f, 1.f);
     float sc      = m->m_scale;
-    float rad     = std::min((float)w->rounding() * sc, (float)std::min(win.w, win.h) * 0.5f);
+    float rad     = std::min((float)w->presentation().rounding() * sc, (float)std::min(win.w, win.h) * 0.5f);
     float ang     = S.angle * (float)M_PI / 180.f;
 
     auto sh = g_glassShader;
@@ -696,15 +711,15 @@ std::vector<UP<IPassElement>> CGlassPass::draw() {
     glUniform2f(gu[11], x0, y0);
     glUniform4f(gu[4], win.x + win.w / 2, win.y + win.h / 2, win.w / 2, win.h / 2);
     glUniform1f(gu[5], rad);
-    glUniform1f(gu[12], std::max(1.f, w->roundingPower()));
+    glUniform1f(gu[12], std::max(1.f, w->presentation().roundingPower()));
     glUniform1f(gu[6], alpha);
     glUniform4f(gu[7], S.refract * sc, frost, S.disp, S.bevel * sc);
     glUniform4f(gu[8], S.sat, S.bright, S.tint, 2 * S.curve); // curve 1: exponent 2, a circular edge (as the engine)
     glUniform4f(gu[9], std::cos(ang), -std::sin(ang), S.spec, 0);
     glUniform3fv(gu[10], 1, S.tintRGB);
     g_pHyprOpenGL->blend(true);
-    for (auto const& r : g_pHyprRenderer->m_renderData.damage.copy().getRects()) {
-        g_pHyprOpenGL->scissor(&r);
+    for (auto const& r : ctx.m_data.damage.copy().getRects()) {
+        g_pHyprOpenGL->scissor(ctx, &r);
         drawQuad(sh);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
@@ -726,10 +741,10 @@ class CKineticGlass : public IHyprWindowDecoration {
         return info;
     }
     void onPositioningReply(const SDecorationPositioningReply&) override {}
-    void draw(PHLMONITOR m, float const& a) override {
+    void draw(Render::CRenderContext& ctx, PHLMONITOR m, float const& a, const Render::SWindowRenderPresentation& p) override {
         auto w = m_window.lock();
         if (!w || !coversWindow(w)) return;
-        g_pHyprRenderer->m_renderPass.add(makeUnique<CGlassPass>(m_window, a));
+        addPass(ctx, makeUnique<CGlassPass>(m_window, a, p));
     }
     eDecorationType getDecorationType() override {
         return DECORATION_CUSTOM;
@@ -754,8 +769,8 @@ class CKineticGlass : public IHyprWindowDecoration {
 };
 
 static void addDeco(PHLWINDOW w) {
-    if (!w || std::ranges::any_of(w->m_windowDecorations, [](const auto& d) { return d->getDisplayName() == NAME; })) return;
-    HyprlandAPI::addWindowDecoration(PHANDLE, w, makeUnique<CKineticGlass>(w));
+    if (!w || std::ranges::any_of(w->presentation().decorations(), [](const auto& d) { return d->getDisplayName() == NAME; })) return;
+    HyprlandAPI::addWindowDecoration(PHANDLE, w, makeShared<CKineticGlass>(w));
 }
 
 static void damageAll() {
@@ -773,7 +788,7 @@ static std::string status() {
                        g_lit.size(), g_glFailed ? "false" : "true");
 }
 
-static std::string onCommand(eHyprCtlOutputFormat, std::string request) {
+static std::string onCommand(const std::string& request) {
     std::stringstream ss(request);
     std::string       word, sub;
     ss >> word >> sub; // "kinetic-glass", then the subcommand
@@ -803,7 +818,7 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
     return HYPRLAND_API_VERSION;
 }
 
-static SP<SHyprCtlCommand> g_cmd;
+static SP<IPC::Socket1::SCommand> g_cmd;
 
 APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
     PHANDLE = handle;
@@ -829,25 +844,25 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
         if (lightOn() || !g_lit.empty()) stepLights();
         widenDamage(m);
     });
-    static auto P5 = Event::bus()->m_events.render.stage.listen([](eRenderStage stage) {
-        if (stage != RENDER_POST_WALLPAPER || !lightOn()) return;
-        g_pHyprRenderer->m_renderPass.add(makeUnique<CLightPass>());
+    static auto P5 = Event::bus()->m_events.render.stage.listen([](const Event::SRenderStageEvent& e) {
+        if (e.stage != RENDER_POST_WALLPAPER || !lightOn() || !e.context) return;
+        addPass(e.context->get(), makeUnique<CLightPass>());
     });
 
-    g_cmd = HyprlandAPI::registerHyprCtlCommand(PHANDLE, SHyprCtlCommand{.name = "kinetic-glass", .exact = false, .fn = onCommand});
+    g_cmd = HyprlandAPI::registerHyprCtlCommand(PHANDLE, IPC::Socket1::SCommand{.name    = "kinetic-glass",
+                                                                                 .match   = IPC::Socket1::COMMAND_MATCH_PREFIX,
+                                                                                 .handler = [](const IPC::Socket1::SRequest& r) { return IPC::Socket1::SResponse(onCommand(r.command)); }});
 
     for (auto const& w : Desktop::windowState()->windows())
         if (validMapped(w)) addDeco(w);
 
     // Kinetic's engine answers this with every setting
-    g_pEventManager->postEvent(SHyprIPCEvent{.event = "kinetic-glass", .data = "ready"});
+    IPC::Socket2::sock()->postEvent(IPC::Socket2::SEvent{.event = "kinetic-glass", .data = "ready"});
 
     return {"kinetic-glass", "Kinetic's window glass and selection light, drawn in Hyprland's frame", "Kinetic", "0.1.1-dev"};
 }
 
 APICALL EXPORT void PLUGIN_EXIT() {
-    g_pHyprRenderer->m_renderPass.removeAllOfType("CKineticLightPass");
-    g_pHyprRenderer->m_renderPass.removeAllOfType("CKineticGlassPass");
     if (g_tick) {
         g_tick->cancel();
         g_pEventLoopManager->removeTimer(g_tick);

@@ -349,13 +349,17 @@ end
 
 local STATE = os.tmpname()
 os.remove(STATE)
-os.execute("mkdir -p '" .. STATE .. "/omarchy'")
+os.execute("mkdir -p '" .. STATE .. "/omarchy/monitors'")
 
+-- Omarchy keeps the blocks in omarchy/monitors/workspaces (4.6) or, before,
+-- omarchy/monitor-workspaces: both are written, so either version reads them.
 local function write_state(lines)
-  local f = assert(io.open(STATE .. "/omarchy/monitor-workspaces", "w"))
-  f:write(lines)
-  f:close()
-  os.remove(STATE .. "/omarchy/monitor-workspaces-merged")
+  for _, path in ipairs({ "/omarchy/monitors/workspaces", "/omarchy/monitor-workspaces" }) do
+    local f = assert(io.open(STATE .. path, "w"))
+    f:write(lines)
+    f:close()
+    os.remove(STATE .. path .. "-merged")
+  end
 end
 
 ---------------------------------------------------------------- a scenario

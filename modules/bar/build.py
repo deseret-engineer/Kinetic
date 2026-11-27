@@ -146,11 +146,13 @@ HOOKS = [
      '{anchor}'),
 
     ("widgets inside the pill (close)",
-     '          Component.onDestruction: if (peeking) root.setBarHovered(false)\n'
-     '        }\n'
-     '      }\n',
-     '{anchor}'
-     '      }\n'),
+     '        sourceComponent: root.vertical ? verticalBar : horizontalBar\n'
+     '      }\n'
+     '    }\n',
+     '        sourceComponent: root.vertical ? verticalBar : horizontalBar\n'
+     '      }\n'
+     '      }\n'
+     '    }\n'),
 
     ("islands (horizontal)",
      '        CenterModules {\n'
@@ -270,9 +272,10 @@ HOOKS = [
      '    }\n'),
 
     ("center group extent (CenterSections)",
-     '    readonly property real boxStart: root.vertical ? y + centerBox.y : x + centerBox.x\n',
+     '    implicitWidth: root.vertical ? root.barSize : beginList.width + centerBox.width + endList.width\n',
      '{anchor}'
      '    // Kinetic: the whole center group\'s extent in the parent, for the pill islands.\n'
+     '    readonly property real boxStart: root.vertical ? y + centerBox.y : x + centerBox.x\n'
      '    readonly property real groupStart: boxStart - (beginList.visible ? (root.vertical ? beginList.height : beginList.width) : 0)\n'
      '    readonly property real groupEnd: boxStart + (root.vertical ? centerBox.height : centerBox.width)\n'
      '      + (endList.visible ? (root.vertical ? endList.height : endList.width) : 0)\n'
