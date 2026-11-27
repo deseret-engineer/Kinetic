@@ -61,7 +61,10 @@ struct lw_layer_scan {
   int level, index;   /* where: Hyprland's level (0 background, 1 bottom) and place in it */
   bool shell_bg;      /* the shell's wallpaper layer is up (omarchy-background, background level) */
   bool shell_above;   /* ...and drawn over Kinetic's */
-  bool shell_cover;   /* one of the shell's startup or theme covers is up: it fades by itself */
+  bool shell_cover;   /* a shell layer above the background level is up: a startup or theme cover, or its click layer */
+  bool shell_overlay; /* ...on the overlay level: the startup cover */
+  int shell_bottom;   /* ...how many on the bottom level: theme and restart covers, and (Omarchy 4.6) the clear
+                         layer that takes the desktop's clicks while the shell's background is suspended */
   bool owe_above;     /* owe's layer (a video background, a login intro) is drawn over Kinetic's */
   char other_above[64]; /* some other layer over Kinetic's, for the log */
 };
@@ -199,6 +202,10 @@ void lw_wallpaper_request_restart(struct lw_wallpaper *wp); /* start over (and f
 void lw_wallpaper_persist(struct lw_wallpaper *wp, const char *key); /* keep persistent buffers under this key */
 struct lw_wallpaper_info *lw_wallpaper_info(struct lw_wallpaper *wp);
 bool lw_wallpaper_follows(struct lw_wallpaper *wp); /* moves with workspaces, with no frame-to-frame state */
+/* A move to a fresh GL context sharing this one's objects (wayland.c): leave while the
+ * old context is current, join once the new one is. */
+void lw_wallpaper_leave_context(struct lw_wallpaper *wp);
+void lw_wallpaper_join_context(struct lw_wallpaper *wp);
 /* base_w/h: nominal full-quality size, used to size feedback buffers so that
  * adaptive scaling of the final pass never reallocates them. */
 void lw_wallpaper_render(struct lw_wallpaper *wp, GLuint target_fbo, int w, int h, int base_w, int base_h,
@@ -238,7 +245,7 @@ struct lw_output {
   char wp_id[64];
   struct lw_view view;
 
-  GLuint snap_tex, snap_fbo; /* frozen frame of the previous wallpaper, for crossfades */
+  GLuint snap_tex; /* frozen frame of the previous wallpaper, for crossfades */
   int snap_w, snap_h;
   double snap_t0;
 
@@ -295,8 +302,11 @@ struct lw_config {
   /* glass: the still background kept for it, and glass behind windows (see lens.c) */
   bool glass_still;
   char window_glass[16]; /* off | see-through | floating | all */
-  char window_glass_apps[128]; /* see-through by their own config: classes, class* prefixes, Hyprland tags */
+  char window_glass_apps[128]; /* the see-through mode's apps: classes, class* prefixes, Hyprland tags */
+  float window_opacity; /* what Kinetic fades the windows it puts glass behind to; 1 leaves them as they are */
   bool window_hypr_blur; /* keep Hyprland's blur behind those windows too */
+  char glass_tint_color[16];  /* what the glass's tint mixes toward: background | accent | foreground | red ... cyan | black | white | custom */
+  char glass_tint_custom[128]; /* custom's color: rrggbb (a text option: as long as those are) */
   /* selection light: a glow around windows, under them (light.c) */
   char light_mode[16];      /* off | focused | all */
   char light_color[16];     /* accent | foreground | red | green | yellow | blue | magenta | cyan | rainbow */
@@ -400,6 +410,8 @@ int lw_lens_command(int argc, char **argv, char *out, size_t len);
 void lw_lens_draw(struct lw_output *o); /* after the frame, into the bound default framebuffer */
 bool lw_lens_active(const char *output);
 void lw_lens_draw_offscreen(GLuint fbo, int w, int h); /* the "offscreen" slot */
+void lw_glass_tint(const struct lw_theme *t, float out[3]); /* the tint color chosen (glass_tint_color), in this theme */
+void lw_lens_leave_context(void); /* before a context change: its copies are made again on the next draw */
 
 /* ---------- Kinetic's Hyprland plugin: window glass and the selection light (plugin.c) ---------- */
 void lw_plugin_sync(bool force); /* send the Glass and Light options (and the theme's colors) if they changed */

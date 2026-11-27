@@ -7,6 +7,30 @@ anything may change between releases.
 
 ## [Unreleased]
 
+### Added
+
+- `glass`: the tint's color is yours to choose (Tint color, `kinetic glass tint`,
+  `glass_tint_color`): a theme color, black, white, or your own hex
+  (`glass_tint_custom`, six digits). It was always the theme's background, gray on most dark
+  themes. It applies behind windows and under the bar.
+
+### Changed
+
+- `glass`: window glass has the window's corners. Its bend ran around corners
+  as round as the bevel is deep (36 px by default), so the glass looked like a
+  rounder pane set inside the window; at the rim it now follows the window's own
+  corner radius and curve, easing to the rounder field further in.
+- `glass`: window glass works with Omarchy 4.6, which no longer gives terminals
+  a see-through background of their own. Kinetic now fades the windows it puts
+  glass behind itself: the new Window opacity (`kinetic glass opacity`,
+  `window_opacity`, 0.75 to start with; 1 leaves windows as they are) applies to
+  the Glass apps (terminals by default), to floating windows or to all of them,
+  following "Glass behind windows". Windows that are see-through already, such
+  as every window under Omarchy's Glassy, get the glass as before.
+- `wall`: the engine times one frame in four on the GPU instead of every frame
+  (enough for adaptive resolution), and the fill monitor no longer forces an
+  extra flush mid-frame: less driver work per frame, most of all on tiled GPUs.
+
 ### Fixed
 
 - `bar`: installing and updating stopped at "Checking the bar hooks" on
@@ -16,8 +40,34 @@ anything may change between releases.
   for Hyprland 0.57, which moved windows' class, opacity, rounding and
   decorations into separate parts, hands render passes a render context, and
   replaced the hyprctl command and event APIs.
+- `glass`: on Hyprland 0.57, with the selection light on, window glass lost
+  its frost and tint and everything drawn after the light (windows meant to be
+  solid too) let what was behind it show through. Hyprland now remembers the
+  blend function it last set, and the plugin changed it for the light behind
+  Hyprland's back; it goes through Hyprland's own calls now.
+- `wall`: on Omarchy 4.6 the background guard took the shell's new clear layer
+  (it takes the desktop's clicks while the shell's background is suspended) for
+  a cover: at every login and engine start it handed the shell's still back for
+  a moment, suspended it again, and then waited on that layer for good. The
+  guard now knows that layer by when it appears, and still waits for real covers.
+- `bar`: with glass off (or the bar's glass set to Hyprland's blur) the bar got
+  no blur at all: the rule Kinetic writes for it asked for Omarchy's glass
+  settings in a way Hyprland could not follow while checking the file by
+  itself, so the rule was refused and never written.
+- `wall`: an engine that did not stop cleanly left the shell's background
+  suspended, and on Omarchy 4.6 the next engine waited on the shell's click
+  layer and never handed the background back when it stopped. It takes the
+  suspension over after a minute.
 - Tests: the pass-through test reads Omarchy 4.6's new place for the
   per-monitor workspace blocks (`omarchy/monitors/workspaces`).
+- `wall`: the engine's memory grew without end on Snapdragon laptops: Mesa's
+  Adreno driver (freedreno) keeps about 100 bytes for every batch of GPU work
+  until its GL context is destroyed, a few kilobytes a frame, gigabytes after a
+  few days. The engine now moves to a fresh context, which shares every
+  texture and shader with the old one, whenever its heap has grown by 24 MB,
+  and destroys the old one: the memory goes back, nothing is recompiled, and
+  simulations go on where they were. Drivers that keep nothing are left alone.
+
 - Switching off a module that nothing depends on failed from the app (and
   from any script): `kinetic` read an empty line as a dependent module and
   stopped to ask about it, with no terminal to ask on.

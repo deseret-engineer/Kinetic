@@ -16,6 +16,12 @@ cc -std=gnu11 -D_GNU_SOURCE -O1 -Wall -Wno-unused-function "${gl[@]}" tests/laye
 "$out"
 cc -std=gnu11 -D_GNU_SOURCE -O1 -Wall -Wno-unused-function "${gl[@]}" tests/run_test.c -lm -o "$out"
 "$out"
+# the engine itself, its main left out: the test drives wallpapers through a context renewal
+objs=(modules/wall/build/obj/*.o)
+objs=("${objs[@]/*\/main.o/}")
+read -ra libs <<<"$(pkg-config --libs wayland-client wayland-egl egl glesv2 libpng libjpeg libwebp) $(pkg-config --libs libpipewire-0.3 2>/dev/null || true)"
+cc -std=gnu11 -D_GNU_SOURCE -O1 -flto=auto -Wall "${gl[@]}" tests/context_test.c ${objs[@]} "${libs[@]}" -lm -o "$out"
+KINETIC_WALL_PATH=modules/wall/wallpapers "$out"
 rm -f "$out"
 python3 tests/trip_test.py
 python3 tests/pass_through_test.py
@@ -115,17 +121,33 @@ if command -v Hyprland >/dev/null; then
   mkdir -p "$tmp/bin"
   printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/omarchy-restart-hyprctl"; cp "$tmp/bin/omarchy-restart-hyprctl" "$tmp/bin/hyprctl"
   chmod +x "$tmp/bin/"*
-  for mode in on see-through; do
-    XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur "$mode"
+  for mode in on see-through "on see-through 0.75 replace terminal,org.gnome.Nautilus,foot*" "on floating 0.6 replace" "on all 0.5 replace"; do
+    # shellcheck disable=SC2086
+    XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur $mode
     Hyprland --verify-config -c "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" 2>&1 | grep -q "config ok" \
       || { echo "kinetic-window-blur $mode: Hyprland rejects the rule"; rm -rf "$tmp"; exit 1; }
     grep -q "blur = { enabled = false }" "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" \
       || { echo "kinetic-window-blur $mode: does not turn Hyprland's blur off"; rm -rf "$tmp"; exit 1; }
   done
+  # the windows that get glass are faded, so it shows; kept blur and full opacity leave both alone
+  grep -q 'match = { class = ".\*" }, opacity = "0.5 0.5"' "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" \
+    || { echo "kinetic-window-blur: does not fade the windows that get glass"; rm -rf "$tmp"; exit 1; }
+  XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur on see-through 0.75 replace 'terminal,x")os.exit(--'
+  [[ $(grep -c window_rule "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua") == 2 ]] \
+    || { echo "kinetic-window-blur: an app name that is no class or tag reached the Lua"; rm -rf "$tmp"; exit 1; }
+  XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur on see-through 1 keep terminal
+  ! grep -v '^--' "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" | grep -qE "window_rule|blur" \
+    || { echo "kinetic-window-blur: opacity 1 with Hyprland's blur kept should change nothing"; rm -rf "$tmp"; exit 1; }
   XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur off
   [[ ! -e $tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua ]] || { echo "kinetic-window-blur off left the rule"; rm -rf "$tmp"; exit 1; }
+  # the bar's Hyprland blur (glass off, or bar glass set to blur): hypr_toggle_write has Hyprland check it alone
+  XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/bar/blur on 0.08 \
+    && grep -q "ignore_alpha = 0.08" "$tmp/state/omarchy/toggles/hypr/zz-kinetic-bar.lua" \
+    || { echo "kinetic-bar-blur on: Hyprland rejects the rule, so the bar gets no blur"; rm -rf "$tmp"; exit 1; }
+  XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/bar/blur off
+  [[ ! -e $tmp/state/omarchy/toggles/hypr/zz-kinetic-bar.lua ]] || { echo "kinetic-bar-blur off left the rule"; rm -rf "$tmp"; exit 1; }
   rm -rf "$tmp"
-  echo "kinetic-window-blur rules accepted by Hyprland"
+  echo "kinetic-window-blur and kinetic-bar-blur rules accepted by Hyprland"
 fi
 # Every module answers `active` (true/false), so the app's Modules page can show it and switch it.
 mods=(modules/*/module.sh)

@@ -1,22 +1,76 @@
 #!/bin/bash
-# Hyprland's blur off while Kinetic's window glass is on.
-# The glass (drawn inside Hyprland by Kinetic's plugin) brings its own frost and
-# bends what is behind the window at its rim; Hyprland's blur on top would blur
-# that again and cost a second pass. So while the glass is on, Hyprland does not
-# blur at all; the bar has Kinetic's glass too. window_hypr_blur keeps it.
-# Run by the wallpaper engine (kinetic-wall) when window glass comes or goes.
-#   kinetic-window-blur on    Hyprland's blur off
-#   kinetic-window-blur off   Hyprland's blur as Omarchy sets it
+# Hyprland's side of Kinetic's window glass: one toggle, zz-kinetic-windows.lua.
+#
+# The glass (drawn inside Hyprland by Kinetic's plugin) shows only through a
+# window that is see-through. Omarchy 4.6 no longer gives terminals a see-through
+# background of their own (its Glassy fades every window instead), so Kinetic
+# fades the windows it puts glass behind itself, with a Hyprland opacity rule.
+# And the glass brings its own frost and bends what is behind the window at its
+# rim: Hyprland's blur on top would blur that again and cost a second pass, so
+# while the glass is on Hyprland does not blur at all (the bar has Kinetic's
+# glass too), unless window_hypr_blur keeps it.
+#
+# Run by the wallpaper engine (kinetic-wall) when window glass or these options change.
+#   kinetic-window-blur on <mode> <opacity> <keep|replace> [apps]
+#       mode     see-through | floating | all: which windows get glass (window_glass)
+#       opacity  what those windows fade to; 1 leaves them as they are
+#       keep     Hyprland's blur stays; replace: off
+#       apps     the see-through mode's apps, comma separated: classes, class*
+#                prefixes and Hyprland tags (window_glass_apps)
+#   kinetic-window-blur on    Hyprland's blur off, nothing faded (an older engine)
+#   kinetic-window-blur off   as Omarchy sets things
 set -euo pipefail
 : "${KINETIC_HOME:=$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)}"
 source "$KINETIC_HOME/lib/kinetic.sh"
 
+usage() { echo "usage: kinetic-window-blur on [see-through|floating|all <opacity> keep|replace [apps]] | off" >&2; exit 2; }
+
+mode=see-through opacity=1 blur=replace apps=""
 case "${1:-}" in
-  on|all|floating|see-through) ;; # the window_glass modes, from an older engine
-  # zz- so it loads after window-glassy.lua, which turns the blur on
   off) hypr_toggle_remove zz-kinetic-windows || true; exit 0 ;;
-  *) echo "usage: kinetic-window-blur on|off" >&2; exit 2 ;;
+  all|floating|see-through) ;; # the window_glass modes alone, from an older engine still
+  on)
+    if (( $# > 1 )); then
+      mode=${2:-} opacity=${3:-} blur=${4:-} apps=${5:-}
+      [[ $mode =~ ^(see-through|floating|all)$ && $opacity =~ ^(0?\.[0-9]+|1(\.0*)?|0)$ && $blur =~ ^(keep|replace)$ ]] || usage
+    fi
+    ;;
+  *) usage ;;
 esac
-hypr_toggle_write zz-kinetic-windows "-- Kinetic window glass is on: its frost replaces Hyprland's blur.
--- Written by kinetic-window-blur; do not edit.
-hl.config({ decoration = { blur = { enabled = false } } })" || true
+
+# zz- so it loads after window-glassy.lua, which turns the blur on, and after
+# Omarchy's own opacity rules: a later rule wins.
+lua="-- Kinetic window glass is on.
+-- Written by kinetic-window-blur; do not edit."
+[[ $blur == replace ]] && lua+="
+-- Its frost replaces Hyprland's blur.
+hl.config({ decoration = { blur = { enabled = false } } })"
+
+fade() { lua+="
+hl.window_rule({ match = { $1 }, opacity = \"$opacity $opacity\" })"; }
+
+if awk -v o="$opacity" 'BEGIN { exit !(o < 1) }'; then
+  (( $(awk -v o="$opacity" 'BEGIN { print (o < 0.3) }') )) && opacity=0.3
+  lua+="
+-- Glass shows through a see-through window: these fade to $opacity."
+  case $mode in
+    all) fade 'class = ".*"' ;;
+    floating) fade 'float = true' ;;
+    see-through)
+      IFS=, read -ra words <<<"$apps"
+      for a in "${words[@]}"; do
+        # a class, a class prefix or a tag: anything else could not name one (and stays out of the Lua)
+        [[ $a =~ ^[A-Za-z0-9_.-]+\*?$ ]] || continue
+        if [[ $a == *\* ]]; then
+          a=${a%\*}
+          fade "class = \"^(${a//./\\\\.}).*\$\""
+        else
+          fade "class = \"^(${a//./\\\\.})\$\""
+          fade "tag = \"$a\""
+        fi
+      done
+      ;;
+  esac
+fi
+
+hypr_toggle_write zz-kinetic-windows "$lua" || true

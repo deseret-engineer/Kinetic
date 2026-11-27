@@ -5,13 +5,16 @@
  *    for an output that is off, locked, or hidden behind a fullscreen window.
  *  - Reduced-resolution rendering goes straight to the swapchain and the
  *    compositor upscales it through wp_viewporter: no extra blit pass.
- *  - A GPU timer query feeds a controller that trims the render resolution
- *    whenever a wallpaper exceeds its per-frame GPU budget.
+ *  - A GPU timer query, on one frame in four, feeds a controller that trims the
+ *    render resolution whenever a wallpaper exceeds its per-frame GPU budget.
+ *  - Memory a GPU driver keeps per frame is handed back by renewing the GL
+ *    context (renew_context), with nothing recompiled and nothing lost.
  */
 #include "lw.h"
 #include <time.h>
 #include <EGL/eglext.h>
 #include <errno.h>
+#include <malloc.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +45,7 @@ static struct lw_output *pointer_output;
 static EGLDisplay egl_display = EGL_NO_DISPLAY;
 static EGLConfig egl_config;
 static EGLContext egl_context = EGL_NO_CONTEXT;
+static const EGLint egl_context_attrs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
 static EGLSurface current_surface = EGL_NO_SURFACE;
 static bool have_timer_query, checked_ext;
 
@@ -112,8 +116,7 @@ void lw_wl_update_input(struct lw_output *o) {
 /* ---------- wallpaper swap ---------- */
 static void drop_snapshot(struct lw_output *o) {
   if (o->snap_tex) glDeleteTextures(1, &o->snap_tex);
-  if (o->snap_fbo) glDeleteFramebuffers(1, &o->snap_fbo);
-  o->snap_tex = o->snap_fbo = 0;
+  o->snap_tex = 0;
 }
 
 static void take_snapshot(struct lw_output *o) {
@@ -127,13 +130,15 @@ static void take_snapshot(struct lw_output *o) {
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-  glGenFramebuffers(1, &o->snap_fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER, o->snap_fbo);
+  GLuint fbo; /* only while it is drawn: the texture is what the crossfade reads */
+  glGenFramebuffers(1, &fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, fbo);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, o->snap_tex, 0);
   struct lw_view v = o->view;
   v.dt = 0;
-  lw_wallpaper_render(o->wp, o->snap_fbo, o->bw, o->bh, o->base_w, o->base_h, &v, &E.sys);
+  lw_wallpaper_render(o->wp, fbo, o->bw, o->bh, o->base_w, o->base_h, &v, &E.sys);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+  glDeleteFramebuffers(1, &fbo);
   o->snap_t0 = lw_now();
 }
 
@@ -163,6 +168,82 @@ bool lw_wl_output_load(struct lw_output *o, const char *id, bool crossfade, char
   lw_wl_update_input(o);
   o->dirty = true;
   return true;
+}
+
+/* ---------- context renewal ---------- */
+/* Some GL drivers keep a little memory for every batch of work they submit until
+ * the context that submitted it is destroyed. Mesa's freedreno (Snapdragon's
+ * Adreno) keeps about 100 bytes a batch: a few kilobytes a frame for a wallpaper
+ * with several passes, gigabytes after a few days. So the engine watches its heap,
+ * and once it has grown by RENEW_BYTES since the context was made, it moves to a
+ * fresh context that shares every texture, renderbuffer, buffer and program with
+ * the old one, and destroys the old one, which gives the driver's memory back.
+ * Only what a context cannot share is made again: framebuffers (around the same
+ * textures, so simulations go on where they were), timer queries and fences.
+ * Drivers that keep nothing never get here. */
+#define RENEW_BYTES ((size_t)24 << 20)
+#define RENEW_EVERY 10.0 /* seconds between looks at the heap */
+
+static size_t renew_base;
+static double renew_looked;
+static int renewals;
+static bool renew_broken;
+
+static size_t heap_bytes(void) {
+#ifdef __GLIBC__
+  struct mallinfo2 m = mallinfo2(); /* every arena, in use */
+  return m.uordblks + m.hblkhd;
+#else
+  return 0; /* no way to tell: never renew */
+#endif
+}
+
+static void renew_context(struct lw_output *o, size_t grown) {
+  double t0 = lw_now();
+  /* in the old context: what only it holds */
+  for (struct lw_output *p = E.outputs; p; p = p->next) {
+    if (p->wp) lw_wallpaper_leave_context(p->wp);
+    if (p->query) glDeleteQueries(1, &p->query);
+    p->query = 0;
+    p->query_pending = false;
+  }
+  lw_lens_leave_context();
+  EGLContext fresh = eglCreateContext(egl_display, egl_config, egl_context, egl_context_attrs);
+  if (fresh == EGL_NO_CONTEXT || !eglMakeCurrent(egl_display, o->egl, o->egl, fresh)) {
+    /* stay on the old one: what was let go comes back on the next frame */
+    lw_log("GL: could not renew the context (EGL error 0x%x); its driver's memory keeps growing", eglGetError());
+    if (fresh != EGL_NO_CONTEXT) eglDestroyContext(egl_display, fresh);
+    eglMakeCurrent(egl_display, o->egl, o->egl, egl_context);
+    for (struct lw_output *p = E.outputs; p; p = p->next)
+      if (p->wp) lw_wallpaper_join_context(p->wp);
+    renew_broken = true;
+    return;
+  }
+  eglDestroyContext(egl_display, egl_context);
+  egl_context = fresh;
+  current_surface = o->egl;
+  eglSwapInterval(egl_display, 0);
+  for (struct lw_output *p = E.outputs; p; p = p->next)
+    if (p->wp) lw_wallpaper_join_context(p->wp);
+#ifdef __GLIBC__
+  malloc_trim(0); /* and to the system, not just back to malloc */
+#endif
+  renew_base = heap_bytes();
+  renewals++;
+  double ms = (lw_now() - t0) * 1000;
+  if (renewals == 1)
+    lw_log("GL: the driver keeps memory for every frame until its context goes (%zu MB since this one was made); "
+           "renewing the context each time it does (%.1f ms)", grown >> 20, ms);
+  else
+    lw_dbg("GL: renewed the context (%d so far): %zu MB given back, %.1f ms", renewals, grown >> 20, ms);
+}
+
+static void renew_check(struct lw_output *o, double now) {
+  if (renew_broken || now - renew_looked < RENEW_EVERY) return;
+  renew_looked = now;
+  size_t heap = heap_bytes();
+  if (!renew_base || heap < renew_base) renew_base = heap;
+  else if (heap - renew_base > RENEW_BYTES) renew_context(o, heap - renew_base);
 }
 
 /* ---------- drawing ---------- */
@@ -237,6 +318,7 @@ void lw_wl_render(struct lw_output *o) {
     dt *= 1 + react * (0.9f * E.sys.sound_energy + 1.6f * E.sys.kick_strength * expf(-since * 4));
   }
   make_current(o);
+  renew_check(o, now);
   lw_engine_tick();
 
   struct lw_view *v = &o->view;
@@ -271,13 +353,15 @@ void lw_wl_render(struct lw_output *o) {
       if (ready) {
         GLuint ns = 0;
         glGetQueryObjectuiv(o->query, GL_QUERY_RESULT, &ns);
-        float ms = ns * 1e-6f;
-        o->gpu_ms = o->gpu_ms > 0 ? o->gpu_ms * 0.85f + ms * 0.15f : ms;
+        float ms = ns * 1e-6f; /* one frame in four is timed: smoothed over about a quarter second at 30 fps */
+        o->gpu_ms = o->gpu_ms > 0 ? o->gpu_ms * 0.55f + ms * 0.45f : ms;
         o->query_pending = false;
       }
     }
   }
-  bool timing = have_timer_query && !o->query_pending;
+  /* A timer query makes a tiled GPU's driver bracket every batch of the frame, so
+   * only one frame in four is timed: enough for the controller, which acts once a second. */
+  bool timing = have_timer_query && !o->query_pending && (o->frames & 3) == 0;
   if (timing) glBeginQuery(GL_TIME_ELAPSED_EXT, o->query);
 
   lw_wallpaper_render(o->wp, 0, o->bw, o->bh, o->base_w, o->base_h, v, &E.sys);
@@ -701,8 +785,7 @@ bool lw_wl_init(void) {
     lw_log("no usable EGL config");
     return false;
   }
-  const EGLint ctx[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
-  egl_context = eglCreateContext(egl_display, egl_config, EGL_NO_CONTEXT, ctx);
+  egl_context = eglCreateContext(egl_display, egl_config, EGL_NO_CONTEXT, egl_context_attrs);
   if (egl_context == EGL_NO_CONTEXT) {
     lw_log("cannot create a GLES 3 context");
     return false;

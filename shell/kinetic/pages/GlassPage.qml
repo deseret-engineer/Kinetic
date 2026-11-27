@@ -14,6 +14,7 @@ Column {
   spacing: Style.space(12)
 
   // the shared look, in this order; the engine's items carry the ranges and labels
+  readonly property string tintColor: { var o = ctx ? ctx.engineOption("glass_tint_color") : null; return o ? String(o.value) : "background" }
   readonly property var lookKeys: ["window_refract", "window_frost", "window_dispersion", "window_curve",
                                    "window_saturation", "window_brightness", "window_specular", "window_light"]
   function engineItems(keys) {
@@ -121,8 +122,10 @@ Column {
     Repeater {
       // the apps list matters only for see-through windows
       model: page.engineItems(page.ctx.windowGlass === "see-through"
-                              ? ["window_glass", "window_glass_apps", "window_bevel", "window_tint", "window_hypr_blur"]
-                              : ["window_glass", "window_bevel", "window_tint", "window_hypr_blur"])
+                              ? ["window_glass", "window_glass_apps", "window_opacity", "window_bevel", "window_tint", "window_hypr_blur"]
+                              : ["window_glass", "window_opacity", "window_bevel", "window_tint", "window_hypr_blur"])
+                        // the tint's color is the bar's too; its own hex only when custom is chosen
+                        .concat(page.engineItems(page.tintColor === "custom" ? ["glass_tint_color", "glass_tint_custom"] : ["glass_tint_color"]))
       delegate: SettingRow {
         required property var modelData
         ctx: page.ctx

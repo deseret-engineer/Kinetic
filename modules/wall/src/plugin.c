@@ -9,9 +9,13 @@
  * says it was (re)loaded (its `kinetic-glass>>ready` event). A line that has not
  * changed is not sent again.
  *
- * While window glass is on its frost replaces Hyprland's blur, so Hyprland's
- * blur is switched off (kinetic-window-blur, beside this binary, writes the
- * toggle), unless window_hypr_blur keeps it.
+ * Glass shows only through a window that is see-through, and since Omarchy 4.6
+ * no app is by itself (terminals lost their see-through background; Omarchy's
+ * Glassy fades every window instead). So while window glass is on, Kinetic fades
+ * the windows it covers (window_opacity) with a Hyprland rule, and switches
+ * Hyprland's blur off, since the glass's frost replaces it (unless
+ * window_hypr_blur keeps it). kinetic-window-blur, beside this binary, writes
+ * both into one Hyprland toggle.
  *
  * A light that reacts to sound reads the engine's level from a small shared file
  * ($XDG_RUNTIME_DIR/kinetic/light-level: two floats, energy and onset), written
@@ -26,7 +30,7 @@
 
 static char sent[2048];   /* the last line sent */
 static bool loaded;       /* the plugin answered the last line */
-static char blur_state[8]; /* what kinetic-window-blur was last told */
+static char rules_state[256]; /* what kinetic-window-blur was last told */
 
 static void theme_color(const char *name, float out[3]) {
   const struct lw_theme *t = &E.sys.theme_to; /* where a theme change is going: no stream of lines while it fades */
@@ -37,9 +41,32 @@ static void theme_color(const char *name, float out[3]) {
     if (!strcmp(name, names[i])) memcpy(out, t->palette[i + 1], sizeof(float) * 3);
 }
 
-static void blur_sync(const char *want) {
-  if (!strcmp(blur_state, want)) return;
-  snprintf(blur_state, sizeof blur_state, "%s", want);
+/* The color the glass's tint mixes toward (glass_tint_color), in theme t: behind windows and under the bar. */
+void lw_glass_tint(const struct lw_theme *t, float out[3]) {
+  const char *name = E.cfg.glass_tint_color;
+  static const char *names[] = {"red", "green", "yellow", "blue", "magenta", "cyan"};
+  memcpy(out, t->bg, sizeof(float) * 3);
+  if (!strcmp(name, "accent")) memcpy(out, t->accent, sizeof(float) * 3);
+  else if (!strcmp(name, "foreground")) memcpy(out, t->fg, sizeof(float) * 3);
+  else if (!strcmp(name, "black")) out[0] = out[1] = out[2] = 0;
+  else if (!strcmp(name, "white")) out[0] = out[1] = out[2] = 1;
+  else if (!strcmp(name, "custom")) {
+    const char *h = E.cfg.glass_tint_custom;
+    unsigned v;
+    int used = 0;
+    if (*h == '#') h++;
+    /* six hex digits and nothing else; anything other stays the theme's background */
+    if (strlen(h) == 6 && sscanf(h, "%6x%n", &v, &used) == 1 && used == 6)
+      out[0] = (v >> 16 & 255) / 255.f, out[1] = (v >> 8 & 255) / 255.f, out[2] = (v & 255) / 255.f;
+  }
+  for (int i = 0; i < 6; i++)
+    if (!strcmp(name, names[i])) memcpy(out, t->palette[i + 1], sizeof(float) * 3);
+}
+
+/* want: "off", or "on <mode> <opacity> <keep|replace> <apps,...>" (kinetic-window-blur's arguments). */
+static void rules_sync(const char *want) {
+  if (!strcmp(rules_state, want)) return;
+  snprintf(rules_state, sizeof rules_state, "%s", want);
   char exe[LW_PATH], path[LW_PATH + 32];
   const char *bin = "kinetic-window-blur";
   ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -52,7 +79,11 @@ static void blur_sync(const char *want) {
       if (!access(path, X_OK)) bin = path;
     }
   }
-  char *argv[] = {(char *)bin, (char *)want, NULL};
+  char words[sizeof rules_state], *argv[8] = {(char *)bin}, *save = NULL;
+  int argc = 1;
+  snprintf(words, sizeof words, "%s", want);
+  for (char *w = strtok_r(words, " ", &save); w && argc < 7; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;
+  argv[argc] = NULL;
   lw_spawn(argv);
 }
 
@@ -73,12 +104,13 @@ void lw_plugin_sync(bool force) {
   const struct lw_config *c = &E.cfg;
   const struct lw_theme *t = &E.sys.theme_to;
   bool glass = strcmp(c->window_glass, "off") != 0;
-  blur_sync(glass && !c->window_hypr_blur ? "on" : "off");
-
-  char apps[160], line[sizeof sent];
+  char apps[160], line[sizeof sent], rules[sizeof rules_state];
   apps_word(apps, sizeof apps);
-  float col[3];
+  snprintf(rules, sizeof rules, "on %s %g %s %s", c->window_glass, c->window_opacity, c->window_hypr_blur ? "keep" : "replace", apps);
+  rules_sync(glass ? rules : "off");
+  float col[3], tint[3];
   theme_color(c->light_color, col);
+  lw_glass_tint(t, tint);
   char pal[256];
   size_t pn = 0;
   for (int i = 0; i < 6; i++)
@@ -89,7 +121,7 @@ void lw_plugin_sync(bool force) {
            "light=%s anim=%s color=%.3f,%.3f,%.3f rainbow=%d pal=%s strength=%g unfocused=%g outside=%g inside=%g edge=%g "
            "softness=%g speed=%g sound=%g urgent=%d urgentrgb=%.3f,%.3f,%.3f fade=%g",
            c->window_glass, apps[0] ? apps : ",", c->window_refract, c->window_bevel, c->window_curve, c->window_frost,
-           c->window_dispersion, c->window_saturation, c->window_brightness, c->window_tint, t->bg[0], t->bg[1], t->bg[2],
+           c->window_dispersion, c->window_saturation, c->window_brightness, c->window_tint, tint[0], tint[1], tint[2],
            c->window_specular, c->window_light, c->light_mode, c->light_animation, col[0], col[1], col[2],
            !strcmp(c->light_color, "rainbow"), pal, c->light_strength, c->light_unfocused, c->light_outside, c->light_inside,
            c->light_edge, c->light_softness, c->light_speed, c->light_sound, c->light_urgent, t->palette[1][0],
@@ -107,7 +139,7 @@ void lw_plugin_sync(bool force) {
 }
 
 void lw_plugin_off(void) {
-  if (blur_state[0] && strcmp(blur_state, "off")) blur_sync("off");
+  if (rules_state[0] && strcmp(rules_state, "off")) rules_sync("off");
   if (!loaded || !lw_hypr_connected()) return;
   free(lw_hypr_request("kinetic-glass set glass=off light=off"));
   loaded = false;

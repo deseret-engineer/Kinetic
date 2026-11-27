@@ -79,6 +79,7 @@ struct lw_wallpaper {
   struct pass pass[LW_MAX_PASSES];
   int npass; /* the last pass draws to the screen */
   int frame;
+  int sound_param; /* index of lw_sound, -1 for wallpapers that always listen */
   GLuint fade_prog;
   char *common; /* common.glsl, shared by every stage */
   float epoch;
@@ -97,6 +98,7 @@ struct lw_wallpaper {
     bool reversing, reset_pending;
     double rev_since, peak_time;
     GLuint prog, fbo, tex, pbo;
+    GLint u_mask, u_vmask, u_above;
     GLsync fence;
   } fill;
 };
@@ -689,6 +691,12 @@ static bool setup_channels(struct lw_wallpaper *wp, const struct lw_toml *t, int
   return true;
 }
 
+static void fill_fbo(struct lw_wallpaper *wp) {
+  glGenFramebuffers(1, &wp->fill.fbo);
+  glBindFramebuffer(GL_FRAMEBUFFER, wp->fill.fbo);
+  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, wp->fill.tex, 0);
+}
+
 static bool setup_fill(struct lw_wallpaper *wp, const struct lw_toml *t, char *err, size_t errlen) {
   const char *buf = lw_toml_str(t, "fill", "buffer", "");
   wp->fill.pass = -1;
@@ -724,12 +732,13 @@ static bool setup_fill(struct lw_wallpaper *wp, const struct lw_toml *t, char *e
     snprintf(err, errlen, "fill monitor: %s", log);
     return false;
   }
+  wp->fill.u_mask = glGetUniformLocation(wp->fill.prog, "mask");
+  wp->fill.u_vmask = glGetUniformLocation(wp->fill.prog, "vmask");
+  wp->fill.u_above = glGetUniformLocation(wp->fill.prog, "above");
   glGenTextures(1, &wp->fill.tex);
   glBindTexture(GL_TEXTURE_2D, wp->fill.tex);
   glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, 32, 32);
-  glGenFramebuffers(1, &wp->fill.fbo);
-  glBindFramebuffer(GL_FRAMEBUFFER, wp->fill.fbo);
-  glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, wp->fill.tex, 0);
+  fill_fbo(wp);
   glGenBuffers(1, &wp->fill.pbo);
   glBindBuffer(GL_PIXEL_PACK_BUFFER, wp->fill.pbo);
   glBufferData(GL_PIXEL_PACK_BUFFER, 32 * 32 * 4, NULL, GL_STREAM_READ);
@@ -766,6 +775,7 @@ struct lw_wallpaper *lw_wallpaper_load(const char *id, char *err, size_t errlen)
   }
   ok = ok && setup_channels(wp, t, nb, "image", err, errlen);
   if (ok && wp->info.fill) ok = setup_fill(wp, t, err, errlen);
+  wp->sound_param = param_index(wp, "lw_sound");
   lw_toml_free(t);
   if (!ok) {
     lw_wallpaper_free(wp);
@@ -775,10 +785,11 @@ struct lw_wallpaper *lw_wallpaper_load(const char *id, char *err, size_t errlen)
 }
 
 static void save_state(struct lw_wallpaper *wp);
+static void make_fbos(struct pass *p);
 
 static void free_targets(struct pass *p) {
-  if (p->fbo[0]) glDeleteFramebuffers(2, p->fbo);
-  if (p->tex[0]) glDeleteTextures(2, p->tex);
+  if (p->fbo[0]) glDeleteFramebuffers(p->fbo[1] ? 2 : 1, p->fbo);
+  if (p->tex[0]) glDeleteTextures(p->tex[1] ? 2 : 1, p->tex);
   if (p->depth_rb) glDeleteRenderbuffers(1, &p->depth_rb);
   p->fbo[0] = p->fbo[1] = p->tex[0] = p->tex[1] = p->depth_rb = 0;
 }
@@ -796,13 +807,37 @@ void lw_wallpaper_free(struct lw_wallpaper *wp) {
   if (wp->fade_prog) glDeleteProgram(wp->fade_prog);
   if (wp->fill.prog) {
     glDeleteProgram(wp->fill.prog);
-    glDeleteFramebuffers(1, &wp->fill.fbo);
+    if (wp->fill.fbo) glDeleteFramebuffers(1, &wp->fill.fbo);
     glDeleteTextures(1, &wp->fill.tex);
     glDeleteBuffers(1, &wp->fill.pbo);
     if (wp->fill.fence) glDeleteSync(wp->fill.fence);
   }
   free(wp->common);
   free(wp);
+}
+
+/* The engine is moving to a fresh GL context that shares this one's textures,
+ * renderbuffers, buffers and programs (wayland.c: renew_context). Framebuffers and
+ * fences are not shared: let go of them while the old context is current, then
+ * make the framebuffers again around the same textures once the new one is. The
+ * simulation goes on where it was. */
+void lw_wallpaper_leave_context(struct lw_wallpaper *wp) {
+  for (int i = 0; i < wp->npass; i++) {
+    struct pass *p = &wp->pass[i];
+    if (p->fbo[0]) glDeleteFramebuffers(p->fbo[1] ? 2 : 1, p->fbo);
+    p->fbo[0] = p->fbo[1] = 0;
+  }
+  if (wp->fill.fbo) glDeleteFramebuffers(1, &wp->fill.fbo);
+  if (wp->fill.fence) glDeleteSync(wp->fill.fence); /* that reading is skipped */
+  wp->fill.fbo = 0;
+  wp->fill.fence = 0;
+}
+
+void lw_wallpaper_join_context(struct lw_wallpaper *wp) {
+  for (int i = 0; i < wp->npass; i++)
+    if (wp->pass[i].tex[0]) make_fbos(&wp->pass[i]);
+  if (wp->fill.tex) fill_fbo(wp);
+  glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
 /* Whether the wallpaper moves with workspace switches (the engine pans its image,
@@ -860,6 +895,19 @@ static bool float32_targets(void) {
   return cached;
 }
 
+/* Framebuffers around a pass's textures (and depth). They belong to the GL context,
+ * where the textures are shared: see lw_wallpaper_join_context. */
+static void make_fbos(struct pass *p) {
+  int ntex = p->tex[1] ? 2 : 1;
+  glGenFramebuffers(ntex, p->fbo);
+  for (int i = 0; i < ntex; i++) {
+    glBindFramebuffer(GL_FRAMEBUFFER, p->fbo[i]);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->tex[i], 0);
+    if (p->depth) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, p->depth_rb);
+  }
+  if (ntex == 1) p->fbo[1] = 0;
+}
+
 static void ensure_targets(struct lw_wallpaper *wp, struct pass *p, int base_w, int base_h) {
   int w = p->fixed_w ? p->fixed_w : (int)(base_w * p->scale + 0.5f);
   int h = p->fixed_h ? p->fixed_h : (int)(base_h * p->scale + 0.5f);
@@ -880,8 +928,8 @@ static void ensure_targets(struct lw_wallpaper *wp, struct pass *p, int base_w, 
   p->kind = kind;
   p->fresh = true;
   int ntex = p->accumulate ? 1 : 2; /* accumulating passes draw onto one target */
-  glGenFramebuffers(ntex, p->fbo);
   glGenTextures(ntex, p->tex);
+  if (ntex == 1) p->tex[1] = 0;
   if (p->depth) {
     glGenRenderbuffers(1, &p->depth_rb);
     glBindRenderbuffer(GL_RENDERBUFFER, p->depth_rb);
@@ -895,14 +943,17 @@ static void ensure_targets(struct lw_wallpaper *wp, struct pass *p, int base_w, 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, wrap);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, wrap);
+  }
+  make_fbos(p);
+  for (int i = 0; i < ntex; i++) {
     glBindFramebuffer(GL_FRAMEBUFFER, p->fbo[i]);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, p->tex[i], 0);
-    if (p->depth) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, p->depth_rb);
     glClearColor(0, 0, 0, 0);
     glClear(GL_COLOR_BUFFER_BIT);
-    if (p->mipmap) glGenerateMipmap(GL_TEXTURE_2D);
+    if (p->mipmap) {
+      glBindTexture(GL_TEXTURE_2D, p->tex[i]);
+      glGenerateMipmap(GL_TEXTURE_2D);
+    }
   }
-  if (ntex == 1) p->fbo[1] = p->tex[1] = 0;
   p->cur = 0;
   p->last_time = -1;
   wp->frame = 0; /* feedback shaders seed themselves on frame 0 */
@@ -1253,7 +1304,7 @@ void lw_wallpaper_render(struct lw_wallpaper *wp, GLuint target_fbo, int w, int 
 float lw_wallpaper_coverage(struct lw_wallpaper *wp) { return wp->fill.prog ? wp->fill.coverage : -1; }
 
 float lw_wallpaper_sound(struct lw_wallpaper *wp) {
-  int i = param_index(wp, "lw_sound");
+  int i = wp->sound_param;
   if (i < 0) return 0;
   int mode = (int)wp->info.params[i].value[0]; /* global, off, on */
   bool on = mode == 2 || (mode == 0 && E.cfg.sound_react);
@@ -1329,7 +1380,9 @@ static void fill_act(struct lw_wallpaper *wp) {
 
 static void fill_monitor(struct lw_wallpaper *wp) {
   if (wp->fill.fence) { /* collect the last measurement, if the GPU has finished it */
-    if (glClientWaitSync(wp->fill.fence, GL_SYNC_FLUSH_COMMANDS_BIT, 0) == GL_TIMEOUT_EXPIRED) return;
+    /* no flush: the frame that made the fence has been swapped (or finished) since, and a
+     * flush here would cut this frame's work in two on a tiled GPU */
+    if (glClientWaitSync(wp->fill.fence, 0, 0) == GL_TIMEOUT_EXPIRED) return;
     glDeleteSync(wp->fill.fence);
     wp->fill.fence = 0;
     glBindBuffer(GL_PIXEL_PACK_BUFFER, wp->fill.pbo);
@@ -1355,9 +1408,9 @@ static void fill_monitor(struct lw_wallpaper *wp) {
   float mask[4] = {0}, vmask[4] = {0};
   mask[wp->fill.channel] = 1;
   if (wp->fill.valid >= 0) vmask[wp->fill.valid] = 1;
-  glUniform4fv(glGetUniformLocation(wp->fill.prog, "mask"), 1, mask);
-  glUniform4fv(glGetUniformLocation(wp->fill.prog, "vmask"), 1, vmask);
-  glUniform1f(glGetUniformLocation(wp->fill.prog, "above"), wp->fill.above);
+  glUniform4fv(wp->fill.u_mask, 1, mask);
+  glUniform4fv(wp->fill.u_vmask, 1, vmask);
+  glUniform1f(wp->fill.u_above, wp->fill.above);
   glActiveTexture(GL_TEXTURE0);
   glBindTexture(GL_TEXTURE_2D, src->tex[src->cur]);
   glDrawArrays(GL_TRIANGLES, 0, 3);

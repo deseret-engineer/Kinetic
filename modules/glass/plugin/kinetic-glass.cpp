@@ -286,6 +286,11 @@ float sdp(vec2 p, vec2 b, float r, float k) {
   vec2 q = abs(p) - b + r, m = max(q, 0.0);
   float n = m.x > 0.0 || m.y > 0.0 ? pow(pow(m.x, k) + pow(m.y, k), 1.0 / k) : 0.0;
   return n + min(max(q.x, q.y), 0.0) - r; }
+// The bend's distance field: the window's shape at its rim, the round-cornered
+// one (radius R) from a corner radius or so further in.
+float field(vec2 q, vec2 b, float R) {
+  float rw = min(uRadius, min(b.x, b.y)), dw = sdp(q, b, rw, uPower);
+  return mix(dw, sdp(q, b, R, 2.0), smoothstep(0.0, max(rw * 1.5, 3.0), -dw)); }
 // Frost: mip levels read through a cubic B-spline (four bilinear taps), smooth
 // and close to a Gaussian; a fractional frost blends two levels.
 vec3 bspline(vec2 uv, int lod) {
@@ -315,13 +320,15 @@ void main() {
     cover *= 1.0 - smoothstep(0.0, 1.0, (dist - uRadius + S) / (S * 2.0));
   }
   if (cover <= 0.0) discard;
-  // the bend: a field with corners at least as round as the bevel is deep, so
-  // its slope never creases where the glass bends (no lines from the corners)
+  // the bend: at the rim it follows the window's own corners (their radius and
+  // curve), so the glass is the window's shape; further in it eases to a field
+  // with corners as round as the bevel is deep, whose slope never creases (no
+  // lines running in from the corners)
   float band = max(1.0, uOptics.w > 0.0 ? min(uOptics.w, min(b.x, b.y)) : min(b.x, b.y));
   float R = min(max(uRadius, band), min(b.x, b.y));
-  float d = sdp(p - c, b, R, 2.0);
+  float d = field(p - c, b, R);
   vec2 e = vec2(0.75, 0.0);
-  vec2 g = vec2(sdp(p + e.xy - c, b, R, 2.0) - sdp(p - e.xy - c, b, R, 2.0), sdp(p + e.yx - c, b, R, 2.0) - sdp(p - e.yx - c, b, R, 2.0));
+  vec2 g = vec2(field(p + e.xy - c, b, R) - field(p - e.xy - c, b, R), field(p + e.yx - c, b, R) - field(p - e.yx - c, b, R));
   vec2 n = dot(g, g) > 1e-8 ? normalize(g) : vec2(0.0);
   float t = clamp(-d / band, 0.0, 1.0), u = 1.0 - t, k = uLook.w;
   float bend = 1.0 - pow(max(0.0, 1.0 - pow(u, k)), 1.0 / k);
@@ -563,8 +570,11 @@ static void drawLights(Render::CRenderContext& ctx, PHLMONITOR m, int fbw, int f
     glUniform3fv(lu[9], 1, S.color);
     glUniform3fv(lu[10], 6, S.pal);
     glUniform4f(lu[11], gain, S.urgentRGB[0], S.urgentRGB[1], S.urgentRGB[2]);
-    g_pHyprOpenGL->setCapStatus(GL_BLEND, true);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR); // screen: light adds up but never clips
+    // Through Hyprland's own calls: it remembers the blend function it set last
+    // and skips setting it again, so one changed behind its back stays for
+    // everything drawn after (the glass and every window, all see-through).
+    g_pHyprOpenGL->blend(true);
+    g_pHyprOpenGL->blendFunc(GL_ONE, GL_ONE_MINUS_SRC_COLOR); // screen: light adds up but never clips
 
     const auto& damage = ctx.m_data.damage;
     int         index  = 0;
@@ -592,7 +602,7 @@ static void drawLights(Render::CRenderContext& ctx, PHLMONITOR m, int fbw, int f
             drawQuad(sh);
         }
     }
-    g_pHyprOpenGL->blend(true); // back to premultiplied
+    g_pHyprOpenGL->blendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // back to premultiplied
 }
 
 // ---------------------------------------------------------------- pass elements
@@ -677,17 +687,19 @@ std::vector<UP<IPassElement>> CGlassPass::draw(Render::CRenderContext& ctx) {
     const int x1 = std::clamp((int)std::ceil(win.x + win.w) + margin, 0, fbw), y1 = std::clamp((int)std::ceil(win.y + win.h) + margin, 0, fbh);
     if (x1 - x0 < 2 || y1 - y0 < 2 || !ensureScratch(x1 - x0, y1 - y0)) return {};
     auto& b   = g_scratch;
-    GLint cur = 0;
+    GLint cur = 0, curRead = 0; // both put back as they were: Hyprland remembers what it bound
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &cur);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &curRead);
     g_pHyprOpenGL->setCapStatus(GL_SCISSOR_TEST, false);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, cur);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, b.fbo);
     glBlitFramebuffer(x0, y0, x1, y1, 0, 0, b.w, b.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glBindFramebuffer(GL_FRAMEBUFFER, cur);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, cur);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, curRead);
 
     float frost = std::min(S.frost, (float)(b.levels - 2));
     if (frost > 0) {
-        glActiveTexture(GL_TEXTURE5);
+        g_pHyprOpenGL->setActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, b.tex);
         glGenerateMipmap(GL_TEXTURE_2D);
     }
@@ -702,7 +714,7 @@ std::vector<UP<IPassElement>> CGlassPass::draw(Render::CRenderContext& ctx) {
     auto sh = g_glassShader;
     g_pHyprOpenGL->useShader(sh);
     g_pHyprOpenGL->setViewport(0, 0, fbw, fbh);
-    glActiveTexture(GL_TEXTURE5);
+    g_pHyprOpenGL->setActiveTexture(GL_TEXTURE5);
     glBindTexture(GL_TEXTURE_2D, b.tex);
     glUniform1i(gu[2], 5);
     glUniform4f(gu[0], win.x, win.y, win.w, win.h);
@@ -718,12 +730,13 @@ std::vector<UP<IPassElement>> CGlassPass::draw(Render::CRenderContext& ctx) {
     glUniform4f(gu[9], std::cos(ang), -std::sin(ang), S.spec, 0);
     glUniform3fv(gu[10], 1, S.tintRGB);
     g_pHyprOpenGL->blend(true);
+    g_pHyprOpenGL->blendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); // premultiplied, whatever was drawn before
     for (auto const& r : ctx.m_data.damage.copy().getRects()) {
         g_pHyprOpenGL->scissor(ctx, &r);
         drawQuad(sh);
     }
     glBindTexture(GL_TEXTURE_2D, 0);
-    glActiveTexture(GL_TEXTURE0);
+    g_pHyprOpenGL->setActiveTexture(GL_TEXTURE0);
     return {};
 }
 

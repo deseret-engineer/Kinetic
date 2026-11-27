@@ -197,10 +197,18 @@ kinetic glass set dispersion 0.3
 | `saturation`, `brightness` | The color of what shows through |
 | `specular`, `lightAngle` | Light catching the rim, and where it comes from |
 
-Window glass goes behind windows you can see through: translucent ones and
-terminals. Choose which apps count with
+The tint mixes the glass toward a color: `kinetic glass tint black`, a theme
+color (`background`, `accent`, `foreground`, `red` … `cyan`), `white`, or your
+own, `kinetic glass tint '#1b2a4a'`.
+
+Window glass goes behind terminals, and behind any window that is already
+see-through. Glass shows only through a see-through window, so Kinetic fades the
+windows it covers: `kinetic glass opacity 0.75` sets how solid they stay (1
+leaves them as Omarchy has them). Choose the apps with
 `kinetic glass apps <class|class*|tag> ...`, or cover more with
-`kinetic glass windows floating` or `all`.
+`kinetic glass windows floating` or `all`. With Omarchy's Glassy windows
+(Appearance → Windows), every window is see-through and gets the glass in place
+of Hyprland's blur.
 
 A small Hyprland plugin draws window glass. The installer builds it and Kinetic
 rebuilds it when Omarchy updates Hyprland; `kinetic glass plugin` shows its state.

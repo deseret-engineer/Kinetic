@@ -4,7 +4,10 @@
  *  - the shell (Quickshell) draws the still on its own layer, omarchy-background,
  *    and shows covers under that name too: a black one over everything at login,
  *    one on the bottom level during theme changes and after a shell restart. Its
- *    covers fade only once its background has been up and ready;
+ *    covers fade only once its background has been up and ready. Since Omarchy
+ *    4.6 it also keeps a clear layer under that name on the bottom level for as
+ *    long as its background is suspended, to take the desktop's clicks: that one
+ *    is no cover, and stays;
  *  - owe (owed + owe-render) plays video backgrounds and the login intro on its
  *    layer, owe-background, and hands the still back to the shell when it is done.
  *
@@ -31,6 +34,12 @@
 #include <unistd.h>
 
 static bool suspended; /* we asked the shell to suspend its background */
+/* The shell's clear click layer looks like a cover in Hyprland's list (same name, same
+ * level, same size), so it is known by when it comes: asked to suspend with nothing of
+ * its own on the bottom level, the shell takes its background down and one layer
+ * appears there. A shell without it (before 4.6) shows none then. */
+static bool asked_clean; /* asked to suspend while the bottom level had no shell layer; not answered yet */
+static bool click_layer; /* this shell keeps a click layer while suspended */
 
 static void shell_answer(void *data, int status, const char *out) {
   const char *what = data;
@@ -56,7 +65,7 @@ void lw_shell_suspend(bool on) {
   if (guard_fd >= 0) lw_debounce_arm(guard_fd, 0); /* nothing to guard any more */
   guard_reset();
   if (!suspended) return;
-  suspended = false;
+  suspended = asked_clean = false;
   shell_call(false);
   lw_log("shell: its background is back");
 }
@@ -127,12 +136,14 @@ static void check(void) {
   }
   double now = lw_now();
   bool any = false, cover = false, shell_bg = false, shell_above = false, owe_above = false;
+  int bottom = 0; /* the shell's layers on the bottom level, on the output with most */
   for (struct lw_output *o = E.outputs; o; o = o->next) {
     struct lw_layer_scan s;
     o->guard_shell = o->guard_owe = false;
     if (!o->first_frame_done || !lw_layers_scan(json, o->name, (int)getpid(), &s) || !s.ours) continue;
     any = true;
-    cover |= s.shell_cover;
+    cover |= s.shell_overlay;
+    if (s.shell_bottom > bottom) bottom = s.shell_bottom;
     shell_bg |= s.shell_bg;
     shell_above |= s.shell_above;
     owe_above |= s.owe_above;
@@ -154,6 +165,15 @@ static void check(void) {
   }
   missing = 0;
 
+  if (asked_clean && !shell_bg) { /* the shell has suspended: what came with that is its click layer */
+    asked_clean = false;
+    if (click_layer != (bottom == 1)) lw_dbg("shell: it %s a click layer while its background is suspended", bottom == 1 ? "keeps" : "has no");
+    click_layer = bottom == 1;
+  }
+  /* on the bottom level, one layer is the click layer while the background is suspended; the rest are covers */
+  bool overlay = cover;
+  cover |= bottom > (click_layer && suspended && !shell_bg ? 1 : 0);
+
   /* 1. The shell is fading one of its covers in or out: it needs its background for that. */
   if (cover) {
     if (!cover_t0) {
@@ -164,12 +184,22 @@ static void check(void) {
       /* a cover the shell lifts only once its background is ready, and it is suspended */
       lw_log("shell: its cover is waiting for its background; giving the background back until the cover is gone");
       cover_helped = acted = true;
-      suspended = false;
+      suspended = asked_clean = false;
       shell_call(false);
     }
-    if (now - cover_t0 < 60) guard_arm(2); /* its closelayer event comes sooner, normally */
-    else if (now - cover_t0 < 62) lw_log("guard: the shell's cover has been up for a minute; waiting for it to go");
-    return;
+    if (now - cover_t0 < 60) {
+      guard_arm(2); /* its closelayer event comes sooner, normally */
+      return;
+    }
+    if (overlay || bottom != 1 || shell_bg || suspended) {
+      if (now - cover_t0 < 62) lw_log("guard: the shell's cover has been up for a minute; waiting for it to go");
+      return;
+    }
+    /* One layer on the bottom level for a minute, the shell's background down, and not by this engine:
+     * no cover lasts that long. An engine that did not stop cleanly left the background suspended, and
+     * this is the shell's click layer. Take the suspension over, so stopping hands the background back. */
+    lw_log("shell: its background was suspended before this engine started; keeping it so");
+    suspended = click_layer = true;
   }
   cover_t0 = 0;
 
@@ -196,6 +226,7 @@ static void check(void) {
     if (!tries) lw_log("shell: its background is %s Kinetic's; suspending it", shell_above ? "over" : "under");
     else lw_log("shell: its background is still up (try %d of %d); asking again", tries + 1, TRIES);
     suspended = acted = true;
+    asked_clean = bottom == 0;
     shell_call(true);
   } else if (act && shell_above) {
     lw_log("shell: its background is over Kinetic's and is to stay (suspend_shell = false); moving Kinetic's layer up");

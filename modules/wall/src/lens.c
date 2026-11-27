@@ -343,10 +343,21 @@ static void draw(struct lens_slot *s, GLuint target, int bw, int bh, int lw, int
   glUniform4f(u_optics, op.refract * scale, fminf(op.frost, (float)(levels - 2 > 0 ? levels - 2 : 0) + 0.999f), op.disp, op.bevel * scale);
   glUniform4f(u_look, op.sat, op.bright, op.tint, 2 * op.curve); /* curve 1: exponent 2, a circular edge */
   glUniform4f(u_light, cosf(rad), sinf(rad), op.spec, 0);
-  glUniform3fv(u_tint, 1, E.sys.theme.bg);
+  float tint[3];
+  lw_glass_tint(&E.sys.theme, tint);
+  glUniform3fv(u_tint, 1, tint);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glDisable(GL_BLEND);
   glDisable(GL_SCISSOR_TEST);
+}
+
+void lw_lens_leave_context(void) {
+  for (int i = 0; i < LENS_SLOTS; i++) {
+    struct lens_slot *s = &slots[i];
+    if (s->tex) glDeleteTextures(1, &s->tex);
+    if (s->fbo) glDeleteFramebuffers(1, &s->fbo);
+    s->tex = s->fbo = 0;
+  }
 }
 
 void lw_lens_draw(struct lw_output *o) { draw(slot_for(o->name, false), 0, o->bw, o->bh, o->lw, o->lh); }

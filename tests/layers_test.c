@@ -63,14 +63,21 @@ int main(void) {
     const char *lv[4][4] = {{K}, {0}, {0}, {SHELL}};
     const int pid[4][4] = {{100}, {0}, {0}, {300}};
     s = scan(lv, pid, none);
-    assert(s.ours && s.shell_cover && !s.shell_bg && !s.shell_above);
+    assert(s.ours && s.shell_cover && s.shell_overlay && !s.shell_bottom && !s.shell_bg && !s.shell_above);
   }
   /* a theme change or a shell restart: the cover on the bottom level, over Kinetic's background level */
   {
     const char *lv[4][4] = {{K}, {SHELL}, {0}, {0}};
     const int pid[4][4] = {{100}, {300}, {0}, {0}};
     s = scan(lv, pid, none);
-    assert(s.shell_cover && !s.shell_bg);
+    assert(s.shell_cover && s.shell_bottom == 1 && !s.shell_overlay && !s.shell_bg);
+  }
+  /* Omarchy 4.6, suspended, a theme change: the clear click layer and a cover, both on the bottom level */
+  {
+    const char *lv[4][4] = {{K}, {SHELL, SHELL}, {0}, {0}};
+    const int pid[4][4] = {{100}, {300, 300}, {0}, {0}};
+    s = scan(lv, pid, none);
+    assert(s.shell_bottom == 2 && !s.shell_overlay && !s.shell_bg);
   }
   /* something else on the bottom level covers a background-level wallpaper (for the log) */
   {

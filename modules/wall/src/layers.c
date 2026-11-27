@@ -45,7 +45,12 @@ bool lw_layers_scan(const char *json, const char *output, int pid, struct lw_lay
             s->shell_bg = true; /* the shell's wallpaper: costs its frames even when covered */
             s->shell_above |= above;
           } else if (shell) {
-            s->shell_cover = true; /* the shell's startup or theme cover (bottom or overlay): it fades by itself */
+            /* a startup or theme cover, which fades by itself, or the clear layer Omarchy 4.6 keeps on the
+             * bottom level for the desktop's clicks while its background is suspended. Hyprland says nothing
+             * that tells them apart, so the guard (mod_shell.c) works it out from when they come */
+            s->shell_cover = true;
+            if (level == 1) s->shell_bottom++;
+            else s->shell_overlay = true;
           } else if (owe && above) {
             s->owe_above = true;
           } else if (above && !s->other_above[0]) {

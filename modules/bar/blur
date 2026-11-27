@@ -14,7 +14,13 @@ case "${1:-}" in
     # zz- so it loads after window-glassy.lua, whose ignore_alpha would otherwise win
     hypr_toggle_write zz-kinetic-bar "-- Kinetic bar: Hyprland blurs what is behind the pill.
 -- Written by kinetic-bar-blur (Kinetic); do not edit.
-require(\"default.hypr.glass\")()
+-- Omarchy's own glass blur where it can be found (not while Hyprland only checks this file).
+local ok, glass = pcall(require, \"default.hypr.glass\")
+if ok and type(glass) == \"function\" then
+  glass()
+else
+  hl.config({ decoration = { blur = { enabled = true } } })
+end
 
 hl.layer_rule({
   match = { namespace = \"^omarchy-bar\$\" },

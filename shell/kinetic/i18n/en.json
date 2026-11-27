@@ -70,7 +70,7 @@
   "glass.barOff": "The pill is off, so the bar has no glass. Turn it on under Bar.",
   "glass.toBar": "Go to Bar",
   "glass.windows": "Windows",
-  "glass.transparent": "Window glass shows only through see-through windows.",
+  "glass.transparent": "Glass shows through see-through windows, so Kinetic fades the ones it covers: Window opacity.",
   "glass.master": "Glass",
   "glass.masterOn": "On",
   "glass.masterOff": "Off: the bar uses Hyprland's blur and windows have no glass",
