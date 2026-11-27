@@ -42,28 +42,17 @@ static void theme_color(const char *name, float out[3]) {
 }
 
 /* The color the glass's tint mixes toward (glass_tint_color), in theme t: behind windows and under the bar. */
-void lw_glass_tint(const struct lw_theme *t, float out[3]) {
+bool lw_glass_tint(const struct lw_theme *t, float out[3]) {
   const char *name = E.cfg.glass_tint_color;
-  static const char *names[] = {"red", "green", "yellow", "blue", "magenta", "cyan"};
+  unsigned v;
   memcpy(out, t->bg, sizeof(float) * 3);
   if (!strcmp(name, "accent")) memcpy(out, t->accent, sizeof(float) * 3);
-  else if (!strcmp(name, "foreground")) memcpy(out, t->fg, sizeof(float) * 3);
-  else if (!strcmp(name, "black")) out[0] = out[1] = out[2] = 0;
-  else if (!strcmp(name, "white")) out[0] = out[1] = out[2] = 1;
-  else if (!strcmp(name, "custom")) {
-    const char *h = E.cfg.glass_tint_custom;
-    unsigned v;
-    int used = 0;
-    if (*h == '#') h++;
-    /* six hex digits and nothing else; anything other stays the theme's background */
-    if (strlen(h) == 6 && sscanf(h, "%6x%n", &v, &used) == 1 && used == 6)
-      out[0] = (v >> 16 & 255) / 255.f, out[1] = (v >> 8 & 255) / 255.f, out[2] = (v & 255) / 255.f;
-  }
-  for (int i = 0; i < 6; i++)
-    if (!strcmp(name, names[i])) memcpy(out, t->palette[i + 1], sizeof(float) * 3);
+  else if (*name == '#' && sscanf(name + 1, "%6x", &v) == 1) /* the engine keeps only #rrggbb here */
+    out[0] = (v >> 16 & 255) / 255.f, out[1] = (v >> 8 & 255) / 255.f, out[2] = (v & 255) / 255.f;
+  return strcmp(name, "none") != 0;
 }
 
-/* want: "off", or "on <mode> <opacity> <keep|replace> <apps,...>" (kinetic-window-blur's arguments). */
+/* want: "off", or "on <mode> <opacity> <keep|replace> <clear|fade> <apps,...>" (kinetic-window-blur's arguments). */
 static void rules_sync(const char *want) {
   if (!strcmp(rules_state, want)) return;
   snprintf(rules_state, sizeof rules_state, "%s", want);
@@ -79,10 +68,10 @@ static void rules_sync(const char *want) {
       if (!access(path, X_OK)) bin = path;
     }
   }
-  char words[sizeof rules_state], *argv[8] = {(char *)bin}, *save = NULL;
+  char words[sizeof rules_state], *argv[9] = {(char *)bin}, *save = NULL;
   int argc = 1;
   snprintf(words, sizeof words, "%s", want);
-  for (char *w = strtok_r(words, " ", &save); w && argc < 7; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;
+  for (char *w = strtok_r(words, " ", &save); w && argc < 8; w = strtok_r(NULL, " ", &save)) argv[argc++] = w;
   argv[argc] = NULL;
   lw_spawn(argv);
 }
@@ -106,11 +95,12 @@ void lw_plugin_sync(bool force) {
   bool glass = strcmp(c->window_glass, "off") != 0;
   char apps[160], line[sizeof sent], rules[sizeof rules_state];
   apps_word(apps, sizeof apps);
-  snprintf(rules, sizeof rules, "on %s %g %s %s", c->window_glass, c->window_opacity, c->window_hypr_blur ? "keep" : "replace", apps);
+  snprintf(rules, sizeof rules, "on %s %g %s %s %s", c->window_glass, c->window_opacity, c->window_hypr_blur ? "keep" : "replace",
+           c->window_clear_terminals ? "clear" : "fade", apps);
   rules_sync(glass ? rules : "off");
   float col[3], tint[3];
   theme_color(c->light_color, col);
-  lw_glass_tint(t, tint);
+  bool tinted = lw_glass_tint(t, tint);
   char pal[256];
   size_t pn = 0;
   for (int i = 0; i < 6; i++)
@@ -121,7 +111,7 @@ void lw_plugin_sync(bool force) {
            "light=%s anim=%s color=%.3f,%.3f,%.3f rainbow=%d pal=%s strength=%g unfocused=%g outside=%g inside=%g edge=%g "
            "softness=%g speed=%g sound=%g urgent=%d urgentrgb=%.3f,%.3f,%.3f fade=%g",
            c->window_glass, apps[0] ? apps : ",", c->window_refract, c->window_bevel, c->window_curve, c->window_frost,
-           c->window_dispersion, c->window_saturation, c->window_brightness, c->window_tint, tint[0], tint[1], tint[2],
+           c->window_dispersion, c->window_saturation, c->window_brightness, tinted ? c->window_tint : 0, tint[0], tint[1], tint[2],
            c->window_specular, c->window_light, c->light_mode, c->light_animation, col[0], col[1], col[2],
            !strcmp(c->light_color, "rainbow"), pal, c->light_strength, c->light_unfocused, c->light_outside, c->light_inside,
            c->light_edge, c->light_softness, c->light_speed, c->light_sound, c->light_urgent, t->palette[1][0],

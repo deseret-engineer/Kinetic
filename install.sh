@@ -145,16 +145,44 @@ if command -v omarchy-shell >/dev/null && omarchy-shell -q shell rescanPlugins >
 fi
 
 # shell.json: the bar and the panel icon switch to Kinetic's
-if [[ -f $HOME/.config/omarchy/shell.json ]]; then
+SHELL_JSON="$HOME/.config/omarchy/shell.json"
+if [[ -f $SHELL_JSON ]]; then
   step "Switching the bar to kinetic.bar and the panel icon to Kinetic"
-  # shellcheck disable=SC1091
-  source omarchy-shell-config
-  commit "$NORMALIZE
-    | if .bar.background == \"pill\" and (.bar.id // \"omarchy.bar\") == \"omarchy.bar\"
-      then .bar.id = \"kinetic.bar\" else . end
-    | if any(.plugins[]; .id == \"kinetic.app\") then . else .plugins += [{id: \"kinetic.app\"}] end"
-  if ! jq -e '[.bar.layout[]? | arrays | .[] | select(.id == "kinetic")] | length > 0' "$HOME/.config/omarchy/shell.json" >/dev/null; then
-    omarchy-bar put kinetic --before omarchy.tray >/dev/null 2>&1 || omarchy-bar put kinetic >/dev/null 2>&1 || true
+  # The shell saves shell.json in place (emptied, then written), and it is busy right now
+  # with the plugin folders just replaced. Omarchy's helper reads an empty file as "no
+  # settings" and writes its defaults over it: the bar layout, the dock and the pill, gone.
+  # So: wait for a whole file, keep a copy, and put it back if anything but what this
+  # step sets comes out different.
+  whole() { [[ -s $SHELL_JSON ]] && jq -e '.version == 1' "$SHELL_JSON" >/dev/null 2>&1; }
+  for _ in 1 2 3 4 5 6 7 8 9 10; do whole && break; sleep 0.3; done
+  if whole; then
+    keep=$(mktemp)
+    cp -p "$SHELL_JSON" "$keep"
+    # all of it but what this step may change: the bar's plugin, the plugins list, Kinetic's widget
+    rest() { jq -S 'del(.bar.id, .plugins) | if (.bar.layout | type) == "object" then .bar.layout |= map_values(if type == "array" then map(select(.id != "kinetic")) else . end) else . end' "$1" 2>/dev/null; }
+    # shellcheck disable=SC1091
+    source omarchy-shell-config
+    commit "$NORMALIZE
+      | if .bar.background == \"pill\" and (.bar.id // \"omarchy.bar\") == \"omarchy.bar\"
+        then .bar.id = \"kinetic.bar\" else . end
+      | if any(.plugins[]; .id == \"kinetic.app\") then . else .plugins += [{id: \"kinetic.app\"}] end"
+    if whole && ! jq -e '[.bar.layout[]? | arrays | .[] | select(.id == "kinetic")] | length > 0' "$SHELL_JSON" >/dev/null; then
+      omarchy-bar put kinetic --before omarchy.tray >/dev/null 2>&1 || omarchy-bar put kinetic >/dev/null 2>&1 || true
+    fi
+    sleep 0.5 # the shell's own save, if it made one
+    for _ in 1 2 3 4 5 6 7 8 9 10; do whole && break; sleep 0.3; done
+    if ! whole || [[ $(rest "$keep" | jq -S 'del(.bar.layout, .version)') != "$(rest "$SHELL_JSON" | jq -S 'del(.bar.layout, .version)')" ]] \
+       || [[ $(rest "$keep" | jq -c '[.bar.layout[]? | arrays | .[].id] | sort') != "$(rest "$SHELL_JSON" | jq -c '[.bar.layout[]? | arrays | .[].id] | sort')" ]]; then
+      saved="$SHELL_JSON.kinetic-$(date +%s)"
+      cp -p "$keep" "$saved"
+      cp -p "$keep" "$SHELL_JSON.tmp" && mv "$SHELL_JSON.tmp" "$SHELL_JSON"
+      omarchy-shell shell reloadConfig >/dev/null 2>&1 || true
+      echo "    shell.json came out changed (the shell was saving it at the same moment): put back as it was."
+      echo "    A copy is in $saved. Run ./install.sh again to switch the bar."
+    fi
+    rm -f "$keep"
+  else
+    echo "    $SHELL_JSON is empty or not valid right now: left alone. Run ./install.sh again."
   fi
 fi
 "$BIN/kinetic-bar-blur" off >/dev/null 2>&1 || true   # the bar re-asks if it wants blur
@@ -165,6 +193,8 @@ if [[ -f $MENU ]]; then
   python3 integration/menu.py add "$MENU" integration/menu.jsonc
 fi
 install -Dm755 integration/post-update "$HOME/.config/omarchy/hooks/post-update.d/kinetic-bar"
+# Omarchy writes the theme's terminal files afresh on a theme change: the see-through terminal backgrounds go back in
+install -Dm755 integration/theme-set "$HOME/.config/omarchy/hooks/theme-set.d/kinetic-glass"
 
 # ---------- the Hyprland plugin: glass behind windows and the selection light ----------
 step "Building Kinetic's Hyprland plugin (window glass and the light)"

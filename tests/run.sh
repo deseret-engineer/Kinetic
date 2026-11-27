@@ -120,6 +120,7 @@ if command -v Hyprland >/dev/null; then
   tmp=$(mktemp -d)
   mkdir -p "$tmp/bin"
   printf '#!/bin/sh\nexit 0\n' > "$tmp/bin/omarchy-restart-hyprctl"; cp "$tmp/bin/omarchy-restart-hyprctl" "$tmp/bin/hyprctl"
+  cp "$tmp/bin/hyprctl" "$tmp/bin/omarchy-restart-terminal"; cp "$tmp/bin/hyprctl" "$tmp/bin/omarchy-theme-set-foot"
   chmod +x "$tmp/bin/"*
   for mode in on see-through "on see-through 0.75 replace terminal,org.gnome.Nautilus,foot*" "on floating 0.6 replace" "on all 0.5 replace"; do
     # shellcheck disable=SC2086
@@ -140,6 +141,28 @@ if command -v Hyprland >/dev/null; then
     || { echo "kinetic-window-blur: opacity 1 with Hyprland's blur kept should change nothing"; rm -rf "$tmp"; exit 1; }
   XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur off
   [[ ! -e $tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua ]] || { echo "kinetic-window-blur off left the rule"; rm -rf "$tmp"; exit 1; }
+  # terminals: a see-through background of their own in the theme's files instead of the fade, put back
+  # after a theme change, and taken out again without a trace
+  theme="$tmp/state/omarchy/current/theme"; mkdir -p "$theme"
+  printf '[window]\npadding = { x = 4, y = 4 }\n\n[colors.primary]\nbackground = "#000000"' > "$theme/alacritty.toml"
+  printf 'color15 #ffffff\n' > "$theme/kitty.conf"; printf '[colors-dark]\nforeground=f5f5f7\n' > "$theme/foot.ini"
+  cp -r "$theme" "$tmp/theme0"
+  wb() { XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/wall/integration/window-blur "$@"; }
+  wb on see-through 0.6 replace clear terminal,foo
+  [[ $(sed -n 2,3p "$theme/alacritty.toml" | tr '\n' '|') == "# kinetic-glass begin|opacity = 0.6|" ]] && grep -qx "background_opacity 0.6" "$theme/kitty.conf" \
+    && grep -qx "alpha=0.6" "$theme/foot.ini" && ! grep -q '"terminal"' "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" \
+    || { echo "kinetic-window-blur clear: terminals should get their own see-through background, and no fade"; rm -rf "$tmp"; exit 1; }
+  cp "$tmp/theme0/alacritty.toml" "$theme/alacritty.toml"; wb theme
+  grep -qx "opacity = 0.6" "$theme/alacritty.toml" || { echo "kinetic-window-blur theme: the block is not back after a theme change"; rm -rf "$tmp"; exit 1; }
+  wb on all 0.5 replace clear
+  Hyprland --verify-config -c "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" 2>&1 | grep -q "config ok" \
+    && grep -q 'tag = "terminal" }, opacity = "1 1"' "$tmp/state/omarchy/toggles/hypr/zz-kinetic-windows.lua" \
+    || { echo "kinetic-window-blur all clear: terminals should not fade"; rm -rf "$tmp"; exit 1; }
+  wb on see-through 0.6 replace fade terminal
+  ! grep -rq kinetic-glass "$theme" && diff -r "$tmp/theme0" "$theme" >/dev/null \
+    || { echo "kinetic-window-blur fade: left its blocks in the theme's terminal files"; rm -rf "$tmp"; exit 1; }
+  wb on see-through 0.6 replace clear terminal; wb off
+  diff -r "$tmp/theme0" "$theme" >/dev/null || { echo "kinetic-window-blur off: the theme's terminal files are not as they were"; rm -rf "$tmp"; exit 1; }
   # the bar's Hyprland blur (glass off, or bar glass set to blur): hypr_toggle_write has Hyprland check it alone
   XDG_STATE_HOME="$tmp/state" PATH="$tmp/bin:$PATH" modules/bar/blur on 0.08 \
     && grep -q "ignore_alpha = 0.08" "$tmp/state/omarchy/toggles/hypr/zz-kinetic-bar.lua" \

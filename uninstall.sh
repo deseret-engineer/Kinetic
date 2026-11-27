@@ -37,7 +37,13 @@ rm -rf "$HOME/.local/lib/kinetic"
 rm -rf "$PLUGINS/kinetic" "$PLUGINS/kinetic.bar" "$PLUGINS/kinetic.app"
 rm -f "$HOME/.local/share/applications/kinetic.desktop"
 [[ -f $MENU ]] && python3 integration/menu.py remove "$MENU"
-rm -f "$HOME/.config/omarchy/hooks/post-update.d/kinetic-bar"
+rm -f "$HOME/.config/omarchy/hooks/post-update.d/kinetic-bar" "$HOME/.config/omarchy/hooks/theme-set.d/kinetic-glass"
+# the see-through terminal backgrounds Kinetic wrote into the current theme's files
+for f in alacritty.toml kitty.conf ghostty.conf foot.ini; do
+  f="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme/$f"
+  [[ -f $f ]] && sed --follow-symlinks -i '/^# kinetic-glass begin$/,/^# kinetic-glass end$/d' "$f"
+done
+command -v omarchy-restart-terminal >/dev/null && omarchy-restart-terminal >/dev/null 2>&1 || true
 rm -f "$BIN/kinetic" "$BIN/kinetic-wall" "$BIN/kinetic-wall-pick" "$BIN/kinetic-bar-blur" "$BIN/kinetic-window-blur"
 rm -rf "$HOME/.local/share/kinetic/lib" "$HOME/.local/share/kinetic/modules" "$HOME/.local/share/kinetic/shell" \
        "$HOME/.local/share/kinetic/wallpapers" "$HOME/.local/share/kinetic/integration" "$HOME/.local/share/kinetic/kinetic" \

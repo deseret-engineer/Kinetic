@@ -197,14 +197,17 @@ kinetic glass set dispersion 0.3
 | `saturation`, `brightness` | The color of what shows through |
 | `specular`, `lightAngle` | Light catching the rim, and where it comes from |
 
-The tint mixes the glass toward a color: `kinetic glass tint black`, a theme
-color (`background`, `accent`, `foreground`, `red` … `cyan`), `white`, or your
-own, `kinetic glass tint '#1b2a4a'`.
+The tint mixes the glass toward a color: the theme's `background` or `accent`,
+or any color, or `none` for clear glass, `kinetic glass tint '#1b2a4a'` (`black` and `white` work too). The
+app's Glass page picks it like the bar's tint: names, the theme's palette, or a hex.
 
 Window glass goes behind terminals, and behind any window that is already
 see-through. Glass shows only through a see-through window, so Kinetic fades the
 windows it covers: `kinetic glass opacity 0.75` sets how solid they stay (1
-leaves them as Omarchy has them). Choose the apps with
+leaves them as Omarchy has them). Terminals are not faded:
+they get a see-through background of their own in the theme's terminal files, so
+their text stays solid; `kinetic glass opacity 0` leaves nothing but the glass
+and its tint behind it. Choose the apps with
 `kinetic glass apps <class|class*|tag> ...`, or cover more with
 `kinetic glass windows floating` or `all`. With Omarchy's Glassy windows
 (Appearance → Windows), every window is see-through and gets the glass in place

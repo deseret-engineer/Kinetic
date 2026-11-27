@@ -1,0 +1,7 @@
+#!/bin/bash
+# Omarchy's theme-set hook (~/.config/omarchy/hooks/theme-set.d/kinetic-glass).
+# A theme change writes the theme's terminal files afresh, without the see-through
+# backgrounds Kinetic's window glass keeps in them: put those back.
+bin="${KINETIC_BIN:-$HOME/.local/bin}/kinetic-window-blur"
+[[ -x $bin ]] && exec "$bin" theme
+exit 0

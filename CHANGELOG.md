@@ -10,9 +10,19 @@ anything may change between releases.
 ### Added
 
 - `glass`: the tint's color is yours to choose (Tint color, `kinetic glass tint`,
-  `glass_tint_color`): a theme color, black, white, or your own hex
-  (`glass_tint_custom`, six digits). It was always the theme's background, gray on most dark
-  themes. It applies behind windows and under the bar.
+  `glass_tint_color`): none for clear glass, the theme's background, its accent, or any color, picked
+  in the app as the bar's tint is (names, the theme's palette, or a hex). It was
+  always the theme's background, gray on most dark themes. It applies behind
+  windows and under the bar.
+
+- `glass`: terminals get a see-through background of their own instead of
+  fading as a whole (Clear terminal backgrounds, `window_clear_terminals`, on to
+  start with): their text stays solid, and Window opacity sets how much of their
+  own background color stays, down to 0, where only the glass and its tint are
+  behind the text and a black wallpaper shows black (a faded window always kept
+  its own gray over the glass). Kinetic keeps a
+  marked block in the current theme's alacritty, kitty, ghostty and foot files,
+  as Omarchy's Glassy did before 4.6, and puts it back after a theme change.
 
 ### Changed
 
@@ -58,6 +68,11 @@ anything may change between releases.
   suspended, and on Omarchy 4.6 the next engine waited on the shell's click
   layer and never handed the background back when it stopped. It takes the
   suspension over after a minute.
+- Installing could reset `shell.json` to Omarchy's defaults (the bar's layout,
+  the dock, the pill and the app all gone) when the shell was saving the file
+  at the same moment: Omarchy's helper reads an empty file as no settings.
+  install.sh waits for a whole file, and puts it back as it was if anything but
+  the bar's plugin, the plugins list and Kinetic's widget came out different.
 - Tests: the pass-through test reads Omarchy 4.6's new place for the
   per-monitor workspace blocks (`omarchy/monitors/workspaces`).
 - `wall`: the engine's memory grew without end on Snapdragon laptops: Mesa's

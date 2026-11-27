@@ -341,10 +341,10 @@ static void draw(struct lens_slot *s, GLuint target, int bw, int bh, int lw, int
   glUniform1i(u_count, n);
   float scale = fminf(sx, sy), rad = op.light * 3.14159265f / 180;
   glUniform4f(u_optics, op.refract * scale, fminf(op.frost, (float)(levels - 2 > 0 ? levels - 2 : 0) + 0.999f), op.disp, op.bevel * scale);
+  float tint[3];
+  if (!lw_glass_tint(&E.sys.theme, tint)) op.tint = 0; /* Tint color: none */
   glUniform4f(u_look, op.sat, op.bright, op.tint, 2 * op.curve); /* curve 1: exponent 2, a circular edge */
   glUniform4f(u_light, cosf(rad), sinf(rad), op.spec, 0);
-  float tint[3];
-  lw_glass_tint(&E.sys.theme, tint);
   glUniform3fv(u_tint, 1, tint);
   glDrawArrays(GL_TRIANGLES, 0, 3);
   glDisable(GL_BLEND);

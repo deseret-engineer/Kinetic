@@ -21,11 +21,13 @@ Usage: kinetic glass <command> [args]
                           window that is see-through already)
   apps <word ...|none>    The see-through mode's apps: classes (a trailing * matches a
                           prefix) or Hyprland tags (default: terminal)
-  opacity <0.3-1>         How solid the windows with glass are; Kinetic fades them so the
-                          glass shows. 1 leaves windows as Omarchy has them
+  opacity <0-1>           How solid the windows with glass are. Terminals keep that much of
+                          their own background color (0: only the glass and its tint
+                          behind the text); other windows fade as a whole, to 0.3 at most.
+                          1 leaves windows as Omarchy has them
   tint <color>            What the tint mixes toward, behind windows and under the bar:
-                          background accent foreground red green yellow blue magenta cyan
-                          black white, or your own as #rrggbb
+                          none (clear glass), background (the theme's), accent, or
+                          any color as #rrggbb (black and white work too)
   set <option> <value>    One look for the bar and the windows:
                           refraction frost dispersion curvature saturation brightness specular lightAngle
   plugin [status]         Kinetic's Hyprland plugin, which draws the window glass and the light
@@ -103,19 +105,14 @@ case "$cmd" in
     engine_set window_glass_apps "$*"
     ;;
   opacity)
-    [[ ${1:-} =~ ^(0?\.[0-9]+|1(\.0*)?)$ ]] || die "opacity takes a number from 0.3 to 1"
+    [[ ${1:-} =~ ^(0?\.[0-9]+|[01](\.0*)?)$ ]] || die "opacity takes a number from 0 to 1"
     engine_set window_opacity "$1"
     ;;
   tint)
     c="${1:-}"
-    if [[ $c =~ ^#?[0-9A-Fa-f]{6}$ ]]; then
-      engine_set glass_tint_custom "${c#\#}"
-      engine_set glass_tint_color custom
-    elif [[ $c =~ ^(background|accent|foreground|red|green|yellow|blue|magenta|cyan|black|white)$ ]]; then
-      engine_set glass_tint_color "$c"
-    else
-      die "tint takes a theme color (background accent foreground red green yellow blue magenta cyan), black, white or #rrggbb"
-    fi
+    case "$c" in black) c="#000000" ;; white) c="#ffffff" ;; esac
+    [[ $c =~ ^(none|background|accent|#?[0-9A-Fa-f]{6})$ ]] || die "tint takes none, background, accent, or a color as #rrggbb"
+    engine_set glass_tint_color "$c"
     ;;
   set)
     k="${1:?option}" v="${2:?value}"

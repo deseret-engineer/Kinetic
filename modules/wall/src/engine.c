@@ -62,7 +62,7 @@ static void cpy(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", s
 #include <stddef.h>
 struct opt {
   const char *key, *group, *label, *desc;
-  char type; /* f = number, i = whole number, b = switch, c = choice, s = text */
+  char type; /* f = number, i = whole number, b = switch, c = choice, s = text, k = color (a choice, or #rrggbb) */
   size_t off;
   double def, min, max, step;
   const char *sdef, *options; /* choices, separated by | */
@@ -85,7 +85,8 @@ static const struct opt opts[] = {
     {"glass_still", "Glass", "Glass on Omarchy's background", "With the live wallpaper off, Kinetic shows your Omarchy background itself (still, costing nothing) so the glass can bend it. A video background goes back to Omarchy's player", 'b', O(glass_still), 1},
     {"window_glass", "Glass", "Glass behind windows", "Bend what's behind windows: the apps below and any other see-through window (opacity under 95%), floating ones, or all. Kinetic fades those windows so the glass shows; its Hyprland plugin draws it, so it moves exactly with the window", 'c', O(window_glass), 0, 0, 0, 0, "off", "off|see-through|floating|all"},
     {"window_glass_apps", "Glass", "Glass apps", "The apps that get glass: classes (a trailing * matches a prefix) or Hyprland tags, space-separated. Omarchy tags every terminal \"terminal\"", 's', O(window_glass_apps), 0, 0, 0, 0, "terminal", NULL},
-    {"window_opacity", "Glass", "Window opacity", "How solid the windows with glass are: lower shows more of the glass behind them. 1 leaves windows as Omarchy has them, for apps that are see-through on their own", 'f', O(window_opacity), 0.75, 0.3, 1, 0.05},
+    {"window_opacity", "Glass", "Window opacity", "How solid the windows with glass are: lower shows more of the glass behind them. For terminals with a clear background it is how much of their own background color stays (0: none, only the glass and its tint); other windows fade as a whole, to 0.3 at most. 1 leaves windows as Omarchy has them", 'f', O(window_opacity), 0.75, 0, 1, 0.05},
+    {"window_clear_terminals", "Glass", "Clear terminal backgrounds", "Terminals get a see-through background of their own instead of fading as a whole: their text stays solid, and the glass and its tint are all that is behind it (a faded window keeps its own background color over the glass). Written into the current theme's terminal files", 'b', O(window_clear_terminals), 1},
     {"window_hypr_blur", "Glass", "Hyprland's blur too", "Off: window glass's frost replaces Hyprland's blur, keeping the rim sharp. On: Hyprland blurs too, softer and costlier", 'b', O(window_hypr_blur), 0},
     {"window_refract", "Glass", "Refraction (px)", "How far the glass bends the wallpaper at its rim", 'f', O(window_refract), 18, 0, 60, 1},
     {"window_bevel", "Glass", "Window bevel (px)", "How far in from a window's rim its glass curves; 0 follows the window's size", 'f', O(window_bevel), 36, 0, 160, 2},
@@ -98,8 +99,7 @@ static const struct opt opts[] = {
     {"window_specular", "Glass", "Rim light", "Light catching the curved rim", 'f', O(window_specular), 0.3, 0, 1, 0.05},
     {"window_light", "Glass", "Light angle (°)", "Where the rim light comes from: 0 the right, 90 the top", 'f', O(window_light), 120, 0, 360, 5},
     {"light_mode", "Light", "Selection light", "A soft glow around the focused window (or every window), drawn under the windows: it shows through transparent ones and spills into the gaps", 'c', O(light_mode), 0, 0, 0, 0, "off", "off|focused|all"},
-    {"glass_tint_color", "Glass", "Tint color", "What the glass's tint mixes toward, behind windows and under the bar: a theme color (background follows the theme, dark or light), black, white, or your own", 'c', O(glass_tint_color), 0, 0, 0, 0, "background", "background|accent|foreground|red|green|yellow|blue|magenta|cyan|black|white|custom"},
-    {"glass_tint_custom", "Glass", "Custom tint", "The tint when Tint color is custom: six hex digits, like 1b2a4a", 's', O(glass_tint_custom), 0, 0, 0, 0, "101418", NULL},
+    {"glass_tint_color", "Glass", "Tint color", "What the glass's tint mixes toward, behind windows and under the bar: the theme's background, its accent, or any color. None leaves the glass clear, whatever the tint amounts say", 'k', O(glass_tint_color), 0, 0, 0, 0, "background", "none|background|accent"},
     {"light_color", "Light", "Color", "A theme color, or rainbow: the theme's palette flowing around the window", 'c', O(light_color), 0, 0, 0, 0, "accent", "accent|foreground|red|green|yellow|blue|magenta|cyan|rainbow"},
     {"light_strength", "Light", "Strength", "", 'f', O(light_strength), 0.45, 0, 1.5, 0.05},
     {"light_unfocused", "Light", "Unfocused windows", "With every window lit: how bright the ones without focus are, against the focused one", 'f', O(light_unfocused), 0.3, 0, 1, 0.05},
@@ -147,6 +147,17 @@ static bool opt_assign(const struct opt *o, const char *v) {
   if (o->type == 'c') {
     if (!choice_ok(o, v)) return false;
     snprintf(dst, 16, "%s", v);
+  } else if (o->type == 'k') { /* one of its names, or six hex digits (kept as #rrggbb, lower case) */
+    const char *h = *v == '#' ? v + 1 : v;
+    if (choice_ok(o, v)) {
+      snprintf(dst, 16, "%s", v);
+    } else {
+      if (strlen(h) != 6 || h[strspn(h, "0123456789abcdefABCDEF")]) return false;
+      char *d = dst;
+      *d++ = '#';
+      for (int i = 0; i < 6; i++) *d++ = (char)(h[i] >= 'A' && h[i] <= 'F' ? h[i] + 32 : h[i]);
+      *d = 0;
+    }
   } else if (o->type == 's') { /* words: letters, digits, . _ - * and spaces or commas between them */
     if (strlen(v) >= OPT_TEXT || v[strspn(v, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-* ,")]) return false;
     snprintf(dst, OPT_TEXT, "%s", strcmp(v, "none") ? v : "");
@@ -166,7 +177,7 @@ static void opt_string(const struct opt *o, char out[OPT_TEXT]) {
   const void *src = (const char *)&E.cfg + o->off;
   if (o->type == 's')
     snprintf(out, OPT_TEXT, "%s", *(const char *)src ? (const char *)src : "none");
-  else if (o->type == 'c')
+  else if (o->type == 'c' || o->type == 'k')
     snprintf(out, 32, "%s", (const char *)src);
   else if (o->type == 'b')
     snprintf(out, 32, "%s", *(const bool *)src ? "true" : "false");
@@ -190,7 +201,7 @@ void lw_config_load(void) {
     char table[32] = "";
     if (dot) snprintf(table, sizeof table, "%.*s", (int)(dot - o->key), o->key);
     const struct lw_tval *v = lw_toml_get(t, table, dot ? dot + 1 : o->key);
-    if (o->type == 'c' || o->type == 's')
+    if (o->type == 'c' || o->type == 's' || o->type == 'k')
       snprintf(buf, sizeof buf, "%s", o->sdef);
     else
       snprintf(buf, sizeof buf, "%g", o->def);
@@ -217,7 +228,7 @@ bool lw_config_set(const char *key, const char *value, char *err, size_t errlen)
     snprintf(skey, sizeof skey, "cfg.%s", key);
     if (value && !opt_assign(o, value)) {
       snprintf(err, errlen, "'%s' is not a valid value for %s%s%s%s", value, key, o->options ? " (one of " : "",
-               o->options ? o->options : "", o->options ? ")" : "");
+               o->options ? o->options : "", o->options ? (o->type == 'k' ? ", or a color as #rrggbb)" : ")") : "");
       return false;
     }
     char norm[OPT_TEXT];
@@ -746,7 +757,7 @@ void lw_config_list(struct lw_buf *b, const char *only) {
     }
     if (strcmp(group, o->group)) lw_buf_printf(b, "%s[%s]\n", i ? "\n" : "", group = o->group);
     lw_buf_printf(b, "  %-22s %-10s%s  %s", o->key, val, lw_state_get(skey) ? "*" : " ", o->label);
-    if (o->options) lw_buf_printf(b, " (%s)", o->options);
+    if (o->options) lw_buf_printf(b, " (%s%s)", o->options, o->type == 'k' ? "|#rrggbb" : "");
     else if (o->type == 's') lw_buf_printf(b, " (words, or none)");
     else if (o->type != 'b') lw_buf_printf(b, " (%g..%g)", o->min, o->max);
     lw_buf_printf(b, "\n");
@@ -837,11 +848,11 @@ void lw_engine_describe(struct lw_buf *b) {
     snprintf(skey, sizeof skey, "cfg.%s", op->key);
     opt_string(op, val);
     lw_buf_printf(b, "%s{\"key\":\"%s\",\"group\":\"%s\",\"type\":\"%s\",\"label\":", i ? "," : "", op->key, op->group,
-                  op->type == 'f' ? "float" : op->type == 'i' ? "int" : op->type == 'b' ? "bool" : op->type == 's' ? "text" : "choice");
+                  op->type == 'f' ? "float" : op->type == 'i' ? "int" : op->type == 'b' ? "bool" : op->type == 's' ? "text" : op->type == 'k' ? "color" : "choice");
     lw_buf_json(b, op->label);
     lw_buf_printf(b, ",\"description\":");
     lw_buf_json(b, op->desc);
-    if (op->type == 'c') {
+    if (op->type == 'c' || op->type == 'k') {
       lw_buf_printf(b, ",\"value\":\"%s\",\"default\":\"%s\",\"options\":[", val, op->sdef);
       for (const char *p = op->options; p && *p;) {
         const char *e = strchr(p, '|');

@@ -10,33 +10,99 @@
 # while the glass is on Hyprland does not blur at all (the bar has Kinetic's
 # glass too), unless window_hypr_blur keeps it.
 #
+# A faded window's own background still shows at that opacity, over the glass: a
+# dark gray terminal stays gray however clear the glass is, and its text fades
+# with it. So terminals (Omarchy's "terminal" tag) are not faded but given a
+# see-through background of their own, the way Omarchy's Glassy did before 4.6:
+# a marked block in the current theme's alacritty.toml, kitty.conf, ghostty.conf
+# and foot.ini. Omarchy writes those files afresh on every theme change, so a
+# theme-set hook runs `kinetic-window-blur theme` to put the blocks back.
+#
 # Run by the wallpaper engine (kinetic-wall) when window glass or these options change.
-#   kinetic-window-blur on <mode> <opacity> <keep|replace> [apps]
+#   kinetic-window-blur on <mode> <opacity> <keep|replace> <clear|fade> [apps]
 #       mode     see-through | floating | all: which windows get glass (window_glass)
 #       opacity  what those windows fade to; 1 leaves them as they are
 #       keep     Hyprland's blur stays; replace: off
+#       clear    terminals get a see-through background instead of the fade
+#                (window_clear_terminals); fade: they fade like any window
 #       apps     the see-through mode's apps, comma separated: classes, class*
 #                prefixes and Hyprland tags (window_glass_apps)
+#   kinetic-window-blur theme Omarchy changed the theme: the terminals' blocks again
 #   kinetic-window-blur on    Hyprland's blur off, nothing faded (an older engine)
 #   kinetic-window-blur off   as Omarchy sets things
 set -euo pipefail
 : "${KINETIC_HOME:=$(cd "$(dirname "$(readlink -f "$0")")/../../.." && pwd)}"
 source "$KINETIC_HOME/lib/kinetic.sh"
 
-usage() { echo "usage: kinetic-window-blur on [see-through|floating|all <opacity> keep|replace [apps]] | off" >&2; exit 2; }
+usage() { echo "usage: kinetic-window-blur on [see-through|floating|all <opacity> keep|replace clear|fade [apps]] | off | theme" >&2; exit 2; }
 
-mode=see-through opacity=1 blur=replace apps=""
+# ---------- terminals: a see-through background of their own ----------
+THEME="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy/current/theme"
+SAVED="$KINETIC_STATE/window-glass" # the last `on` line, for `theme`
+terms_changed=0
+
+# term_block <file> <section header or ''> <line or ''>: Kinetic's block in a theme
+# file, replaced, or taken out when the line is empty. Under its section's header
+# when the file has that section (TOML and ini refuse one declared twice).
+term_block() {
+  local file="$THEME/$1" header=$2 line=$3 before after
+  [[ -f $file ]] || return 0
+  before=$(<"$file")
+  sed --follow-symlinks -i '/^# kinetic-glass begin$/,/^# kinetic-glass end$/d' "$file"
+  if [[ -n $line ]]; then
+    local block="# kinetic-glass begin"$'\n'"$line"$'\n'"# kinetic-glass end"
+    if [[ -n $header ]] && grep -qxF "$header" "$file"; then
+      local tmp
+      tmp=$(mktemp)
+      printf '%s\n' "$block" > "$tmp"
+      sed --follow-symlinks -i "0,/^$(sed 's/[][\\.*^$/]/\\&/g' <<<"$header")\$/{/^$(sed 's/[][\\.*^$/]/\\&/g' <<<"$header")\$/r $tmp
+}" "$file"
+      rm -f "$tmp"
+    else
+      [[ ! -s $file || -z $(tail -c 1 "$file") ]] || printf '\n' >> "$file"
+      printf '%s\n' "# kinetic-glass begin" ${header:+"$header"} "$line" "# kinetic-glass end" >> "$file"
+    fi
+  fi
+  after=$(<"$file")
+  [[ $before == "$after" ]] || terms_changed=1
+}
+
+# terminals <opacity or ''>: every terminal Omarchy themes; '' takes the blocks out.
+terminals() {
+  local o=$1
+  term_block alacritty.toml '[window]' "${o:+opacity = $o}"
+  term_block kitty.conf '' "${o:+background_opacity $o}"
+  term_block ghostty.conf '' "${o:+background-opacity = $o}"
+  term_block foot.ini '[colors-dark]' "${o:+alpha=$o}"
+  (( terms_changed )) || return 0
+  # running terminals read their theme again, as after one of Omarchy's theme changes
+  if command -v omarchy-restart-terminal >/dev/null; then omarchy-restart-terminal >/dev/null 2>&1 || true; fi
+  if command -v omarchy-theme-set-foot >/dev/null; then omarchy-theme-set-foot >/dev/null 2>&1 || true; fi
+}
+
+mode=see-through opacity=1 blur=replace clear=fade apps=""
 case "${1:-}" in
-  off) hypr_toggle_remove zz-kinetic-windows || true; exit 0 ;;
+  off)
+    rm -f "$SAVED"
+    terminals ""
+    hypr_toggle_remove zz-kinetic-windows || true
+    exit 0
+    ;;
+  theme) # the theme's files are new: only the terminals' blocks, from the last `on`
+    [[ -f $SAVED ]] || exit 0
+    read -r mode opacity blur clear apps < "$SAVED" || true
+    ;;
   all|floating|see-through) ;; # the window_glass modes alone, from an older engine still
   on)
     if (( $# > 1 )); then
-      mode=${2:-} opacity=${3:-} blur=${4:-} apps=${5:-}
-      [[ $mode =~ ^(see-through|floating|all)$ && $opacity =~ ^(0?\.[0-9]+|1(\.0*)?|0)$ && $blur =~ ^(keep|replace)$ ]] || usage
+      mode=${2:-} opacity=${3:-} blur=${4:-} clear=${5:-} apps=${6:-}
+      # an engine from before terminals: its fifth word is the apps
+      [[ $clear =~ ^(clear|fade)$ ]] || { apps=$clear; clear=fade; }
     fi
     ;;
   *) usage ;;
 esac
+[[ $mode =~ ^(see-through|floating|all)$ && $opacity =~ ^(0?\.[0-9]+|1(\.0*)?|0)$ && $blur =~ ^(keep|replace)$ && $clear =~ ^(clear|fade)$ ]] || usage
 
 # zz- so it loads after window-glassy.lua, which turns the blur on, and after
 # Omarchy's own opacity rules: a later rule wins.
@@ -49,18 +115,33 @@ hl.config({ decoration = { blur = { enabled = false } } })"
 fade() { lua+="
 hl.window_rule({ match = { $1 }, opacity = \"$opacity $opacity\" })"; }
 
+# Terminals go clear where they would get glass: every window, or the see-through mode's "terminal".
+clear_terms=0
+if [[ $clear == clear ]] && awk -v o="$opacity" 'BEGIN { exit !(o < 1) }'; then
+  [[ $mode == all || ( $mode == see-through && ",$apps," == *,terminal,* ) ]] && clear_terms=1
+fi
+
+# a terminal's background may go fully clear (its text stays); a window faded as a whole keeps 0.3
+term_opacity=$opacity
 if awk -v o="$opacity" 'BEGIN { exit !(o < 1) }'; then
   (( $(awk -v o="$opacity" 'BEGIN { print (o < 0.3) }') )) && opacity=0.3
   lua+="
 -- Glass shows through a see-through window: these fade to $opacity."
   case $mode in
-    all) fade 'class = ".*"' ;;
+    all)
+      fade 'class = ".*"'
+      (( clear_terms )) && lua+="
+-- Terminals are see-through by their own background (the theme's files): not faded.
+hl.window_rule({ match = { tag = \"terminal\" }, opacity = \"1 1\" })"
+      ;;
     floating) fade 'float = true' ;;
     see-through)
       IFS=, read -ra words <<<"$apps"
       for a in "${words[@]}"; do
         # a class, a class prefix or a tag: anything else could not name one (and stays out of the Lua)
         [[ $a =~ ^[A-Za-z0-9_.-]+\*?$ ]] || continue
+        # see-through by their own background (the theme's files): not faded
+        (( clear_terms )) && [[ $a == terminal ]] && continue
         if [[ $a == *\* ]]; then
           a=${a%\*}
           fade "class = \"^(${a//./\\\\.}).*\$\""
@@ -73,4 +154,8 @@ if awk -v o="$opacity" 'BEGIN { exit !(o < 1) }'; then
   esac
 fi
 
+if (( clear_terms )); then terminals "$term_opacity"; else terminals ""; fi
+[[ ${1:-} == theme ]] && exit 0
+mkdir -p "$KINETIC_STATE"
+printf '%s %s %s %s %s\n' "$mode" "$term_opacity" "$blur" "$clear" "$apps" > "$SAVED"
 hypr_toggle_write zz-kinetic-windows "$lua" || true

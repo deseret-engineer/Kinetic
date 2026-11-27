@@ -304,9 +304,9 @@ struct lw_config {
   char window_glass[16]; /* off | see-through | floating | all */
   char window_glass_apps[128]; /* the see-through mode's apps: classes, class* prefixes, Hyprland tags */
   float window_opacity; /* what Kinetic fades the windows it puts glass behind to; 1 leaves them as they are */
+  bool window_clear_terminals; /* terminals: a see-through background of their own, not the fade */
   bool window_hypr_blur; /* keep Hyprland's blur behind those windows too */
-  char glass_tint_color[16];  /* what the glass's tint mixes toward: background | accent | foreground | red ... cyan | black | white | custom */
-  char glass_tint_custom[128]; /* custom's color: rrggbb (a text option: as long as those are) */
+  char glass_tint_color[16]; /* what the glass's tint mixes toward: none (no tint) | background | accent | #rrggbb */
   /* selection light: a glow around windows, under them (light.c) */
   char light_mode[16];      /* off | focused | all */
   char light_color[16];     /* accent | foreground | red | green | yellow | blue | magenta | cyan | rainbow */
@@ -410,7 +410,8 @@ int lw_lens_command(int argc, char **argv, char *out, size_t len);
 void lw_lens_draw(struct lw_output *o); /* after the frame, into the bound default framebuffer */
 bool lw_lens_active(const char *output);
 void lw_lens_draw_offscreen(GLuint fbo, int w, int h); /* the "offscreen" slot */
-void lw_glass_tint(const struct lw_theme *t, float out[3]); /* the tint color chosen (glass_tint_color), in this theme */
+/* The tint color chosen (glass_tint_color), in this theme; false when it is none: no tint at all. */
+bool lw_glass_tint(const struct lw_theme *t, float out[3]);
 void lw_lens_leave_context(void); /* before a context change: its copies are made again on the next draw */
 
 /* ---------- Kinetic's Hyprland plugin: window glass and the selection light (plugin.c) ---------- */
