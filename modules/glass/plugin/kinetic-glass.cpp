@@ -167,6 +167,7 @@ static std::string applySetting(const std::string& key, const std::string& v) {
 struct SScratch {
     GLuint tex = 0, fbo = 0;
     int    w = 0, h = 0, levels = 1;
+    int    top = -1; // the last mip level made (GL_TEXTURE_MAX_LEVEL); -1: the texture's default, all of them
 };
 static SScratch g_scratch;
 
@@ -327,11 +328,17 @@ void main() {
   float band = max(1.0, uOptics.w > 0.0 ? min(uOptics.w, min(b.x, b.y)) : min(b.x, b.y));
   float R = min(max(uRadius, band), min(b.x, b.y));
   float d = field(p - c, b, R);
-  vec2 e = vec2(0.75, 0.0);
-  vec2 g = vec2(field(p + e.xy - c, b, R) - field(p - e.xy - c, b, R), field(p + e.yx - c, b, R) - field(p - e.yx - c, b, R));
-  vec2 n = dot(g, g) > 1e-8 ? normalize(g) : vec2(0.0);
   float t = clamp(-d / band, 0.0, 1.0), u = 1.0 - t, k = uLook.w;
-  float bend = 1.0 - pow(max(0.0, 1.0 - pow(u, k)), 1.0 / k);
+  // past the bevel the glass is flat: no bend and no rim light, so the slope
+  // (four more fields) is only worked out in the band, a thin frame of a big window
+  vec2 n = vec2(0.0);
+  float bend = 0.0;
+  if (u > 0.0) {
+    vec2 e = vec2(0.75, 0.0);
+    vec2 g = vec2(field(p + e.xy - c, b, R) - field(p - e.xy - c, b, R), field(p + e.yx - c, b, R) - field(p - e.yx - c, b, R));
+    if (dot(g, g) > 1e-8) n = normalize(g);
+    bend = 1.0 - pow(max(0.0, 1.0 - pow(u, k)), 1.0 / k);
+  }
   vec2 off = -n * uOptics.x * bend;
   vec3 col;
   if (uOptics.z > 0.0 && dot(off, off) > 0.25) {
@@ -701,6 +708,10 @@ std::vector<UP<IPassElement>> CGlassPass::draw(Render::CRenderContext& ctx) {
     if (frost > 0) {
         g_pHyprOpenGL->setActiveTexture(GL_TEXTURE5);
         glBindTexture(GL_TEXTURE_2D, b.tex);
+        // only the levels the frost reads (its own and the next): each level is
+        // a pass of its own for the GPU, on every frame, for every window
+        const int top = std::min(b.levels - 1, (int)std::ceil(frost));
+        if (top != b.top) glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, b.top = top);
         glGenerateMipmap(GL_TEXTURE_2D);
     }
 

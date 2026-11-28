@@ -26,6 +26,12 @@ anything may change between releases.
 
 ### Changed
 
+- `glass`: window glass costs the GPU less, with the same picture. The slope of
+  the bend is worked out only in the bevel, not across a window's flat middle,
+  and the frost makes only the mip levels it reads instead of all eight on every
+  frame. About a quarter less per window where the glass is clear, and a tenth
+  to a quarter with frost.
+
 - `glass`: window glass has the window's corners. Its bend ran around corners
   as round as the bevel is deep (36 px by default), so the glass looked like a
   rounder pane set inside the window; at the rim it now follows the window's own
