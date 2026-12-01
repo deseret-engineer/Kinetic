@@ -31,7 +31,8 @@ tests/update_test.sh
 python3 tests/versions_test.py
 for m in modules/*/; do python3 lib/modman.py validate "$m" >/dev/null || exit 1; done
 echo "every built-in module's manifest is valid"
-python3 modules/bar/build.py --check
+python3 modules/bar/build.py --check --strict   # every part of the pill fits this Omarchy's bar
+python3 tests/bar_build_test.py
 m=modules/motion/schema.json
 for p in $(jq -r '.presets | keys[]' "$m"); do for pt in False True; do
   KINETIC_HOME=$PWD python3 -c "

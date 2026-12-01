@@ -6,6 +6,7 @@ import qs.Commons as Commons
 import qs.Ui
 import "components"
 import "pages"
+import "KineticEnv.js" as KineticEnv
 
 // The Kinetic app: a window of the Omarchy shell listing every module's pages.
 // The list comes from the modules' manifests (module.json `pages`), so a module
@@ -81,6 +82,16 @@ Item {
     id: kinetic
     active: window.visible
     live: window.visible && ["wallpaper", "library", "glass", "light", "engine"].indexOf(kinetic.tab) >= 0
+  }
+
+  // What Kinetic builds from Omarchy (the pill bar from its bar, the Hyprland plugin
+  // for its Hyprland) may be from before an update that came without Omarchy's
+  // post-update hook: pacman, an AUR helper. Once per start, bring both up to date;
+  // each does nothing when current, and notifies once when it cannot. The shell picks
+  // up a rebuilt bar by itself.
+  Component.onCompleted: {
+    Quickshell.execDetached([KineticEnv.KINETIC, "bar", "sync", "--notify"])
+    Quickshell.execDetached([KineticEnv.KINETIC, "glass", "plugin", "sync", "--notify"])
   }
 
   // Closing the window from Hyprland (Super + W, a close button) destroys it while

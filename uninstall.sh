@@ -35,6 +35,8 @@ omarchy-restart-hyprctl >/dev/null 2>&1 || true
 hyprctl plugin unload "$HOME/.local/lib/kinetic/kinetic-glass.so" >/dev/null 2>&1 || true
 rm -rf "$HOME/.local/lib/kinetic"
 rm -rf "$PLUGINS/kinetic" "$PLUGINS/kinetic.bar" "$PLUGINS/kinetic.app"
+# what a bar build cut short leaves (hidden, so the shell passes over them)
+rm -rf "$PLUGINS"/.kinetic.bar.* "$PLUGINS/kinetic.bar.old"
 rm -f "$HOME/.local/share/applications/kinetic.desktop"
 [[ -f $MENU ]] && python3 integration/menu.py remove "$MENU"
 rm -f "$HOME/.config/omarchy/hooks/post-update.d/kinetic-bar" "$HOME/.config/omarchy/hooks/theme-set.d/kinetic-glass"

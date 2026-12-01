@@ -24,6 +24,15 @@ anything may change between releases.
   marked block in the current theme's alacritty, kitty, ghostty and foot files,
   as Omarchy's Glassy did before 4.6, and puts it back after a theme change.
 
+- Kinetic follows every update, however it came. At each start of the shell
+  the app runs `kinetic bar sync` and `kinetic glass plugin sync`, as Omarchy's
+  post-update hook does: the pill bar is rebuilt when Omarchy's bar or Kinetic
+  changed since it was built, and the Hyprland plugin when Hyprland did. So an
+  update through pacman or an AUR helper is followed too, not only `omarchy
+  update`. Each does nothing when current and notifies once when it cannot.
+  `kinetic bar status` says whether the bar is built from this Omarchy's bar,
+  and whole.
+
 ### Changed
 
 - `glass`: window glass costs the GPU less, with the same picture. The slope of
@@ -47,8 +56,25 @@ anything may change between releases.
   (enough for adaptive resolution), and the fill monitor no longer forces an
   extra flush mid-frame: less driver work per frame, most of all on tiled GPUs.
 
+- `bar`: the pill's hooks find their places in Omarchy's bar by what it is
+  made of (an object by its type and a property that sets it apart, a line by
+  how it starts), no longer by exact text: indentation, comments, lines added
+  or reordered and changed values leave them working, and values they change
+  keep Omarchy's own (the side margins). A part that no longer fits (the
+  islands shape, the double-click cycle) is left out and the bar is built
+  without it; only when the pill itself does not fit does the previous build
+  stay. A build must parse and compile in the shell before it replaces the one
+  in use.
+- `bar`: installing and `kinetic update` go on when the pill does not fit this
+  Omarchy's bar: the rest installs and the bar keeps its previous build, so the
+  Kinetic update that follows Omarchy can arrive.
+
 ### Fixed
 
+- `bar`: the pill bar was stuck on its build from before Omarchy 4.6.0rc2,
+  whose bar rewrote the line the pill read its settings beside; the rebuild
+  after the update stopped there. The pill now reads them from the bar's config
+  itself, without a hook.
 - `bar`: installing and updating stopped at "Checking the bar hooks" on
   Omarchy 4.6, whose bar no longer has the hover strip and the center
   sections' `boxStart` two hooks were anchored on. Both hooks follow the new bar.

@@ -214,7 +214,8 @@ and its tint behind it. Choose the apps with
 of Hyprland's blur.
 
 A small Hyprland plugin draws window glass. The installer builds it and Kinetic
-rebuilds it when Omarchy updates Hyprland; `kinetic glass plugin` shows its state.
+rebuilds it whenever Hyprland is updated, by `omarchy update` or any other way;
+`kinetic glass plugin` shows its state.
 
 ## The pill bar
 
@@ -231,6 +232,13 @@ kinetic bar off glassy            # back to one of Omarchy's backgrounds
 
 Styles: liquid, glass, frosted, solid and outline. Options apply live and are
 saved under `bar.pill` in `~/.config/omarchy/shell.json`.
+
+Kinetic builds the pill bar from the bar of the Omarchy you have, and builds it
+again after every update (`omarchy update`, pacman, an AUR helper). If a new
+Omarchy bar no longer has a place a part of the pill hooks into, the bar is
+built without that part (the islands shape draws one capsule) and you get one
+notification; if the pill does not fit at all, it keeps its previous build until
+a Kinetic update follows. `kinetic bar status` says which.
 
 ## Motion and parallax
 
@@ -312,6 +320,10 @@ journalctl --user -b -u kinetic-wall
 Hyprland update, the rebuilt plugin loads at your next login.
 
 **The bar didn't change.** Run `omarchy restart shell`.
+
+**The pill looks different after an Omarchy update.** Run `kinetic bar status`:
+it says whether the bar is built from this Omarchy's bar, and what it was built
+without. `kinetic update check` looks for a Kinetic that follows it.
 
 ## Files
 

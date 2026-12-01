@@ -32,6 +32,7 @@ Usage: kinetic glass <command> [args]
                           refraction frost dispersion curvature saturation brightness specular lightAngle
   plugin [status]         Kinetic's Hyprland plugin, which draws the window glass and the light
   plugin build            Build it for the installed Hyprland and load it (also after a Hyprland update)
+  plugin sync [--notify]  Build it again only if Hyprland was updated since it was built (after any update)
   plugin remove           Unload it and stop loading it at login
 USAGE
 }
@@ -80,6 +81,38 @@ hl.plugin.load(\"$PLUGIN_SO\")" || true
   echo "loaded"
 }
 
+# The Hyprland commit of the installed headers: what a build now would be for.
+headers_commit() {
+  local inc
+  inc=$(pkg-config --variable=includedir hyprland 2>/dev/null || true)
+  sed -n 's/.*GIT_COMMIT_HASH *"\(.*\)".*/\1/p' "${inc:-/usr/include}/hyprland/src/version.h" 2>/dev/null || true
+}
+
+# After an update, however it came (Omarchy's post-update hook, or the app at the shell's
+# start for pacman and AUR helpers): rebuild only a plugin you have, and only when the
+# installed Hyprland is not the one it was built for. Hyprland refuses a plugin built for
+# another version, so without this window glass and the light are gone after the next login.
+plugin_sync() {
+  [[ -f $PLUGIN_SO ]] || return 0
+  # One at a time (the app's check and Omarchy's post-update hook can meet), the lock
+  # held by a subshell so it goes with it; the second finds the plugin current.
+  local lock="${XDG_RUNTIME_DIR:-$KINETIC_STATE}/kinetic"
+  mkdir -p "$lock"
+  (
+    flock 9
+    want=$(headers_commit)
+    [[ -n $want && $want != "$(cat "$PLUGIN_SO.hyprland" 2>/dev/null)" ]] || exit 0
+    if ! out=$(plugin_build 2>&1); then
+      if [[ " $* " == *" --notify "* ]]; then
+        notify-send -u critical -a Kinetic "Kinetic glass" "Could not rebuild Kinetic's Hyprland plugin for this Hyprland: window glass and the light are off. Details: kinetic glass plugin build" 2>/dev/null || true
+      fi
+      echo "$out" >&2
+      exit 1
+    fi
+    echo "$out"
+  ) 9>"$lock/glass-plugin.lock"
+}
+
 cmd="${1:-help}"
 shift || true
 case "$cmd" in
@@ -124,6 +157,7 @@ case "$cmd" in
     case "${1:-status}" in
       status) plugin_status ;;
       build|rebuild) plugin_build ;;
+      sync) shift; plugin_sync "$@" ;;
       remove)
         hypr_toggle_remove "$PLUGIN_TOGGLE" || true
         if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} ]] && plugin_loaded; then hyprctl plugin unload "$PLUGIN_SO" >/dev/null 2>&1 || true; fi

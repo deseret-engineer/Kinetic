@@ -54,8 +54,6 @@ fi
 # ---------- build ----------
 step "Building the wallpaper engine"
 make -s -C modules/wall -j"$(nproc)" >/dev/null
-step "Checking the bar hooks against this Omarchy's bar"
-python3 modules/bar/build.py --check
 
 # ---------- stop the running engine ----------
 systemctl --user stop kinetic-wall.service 2>/dev/null || true
@@ -114,7 +112,9 @@ fi
 
 # ---------- shell plugins ----------
 step "Building the Kinetic bar from Omarchy's bar"
-KINETIC_BIN="$BIN" python3 "$HOME_DIR/modules/bar/build.py"
+# A part of the pill that no longer fits this Omarchy's bar is left out; if none fits, the
+# previous build stays. Either way the rest installs, so the update that follows Omarchy can.
+KINETIC_BIN="$BIN" python3 "$HOME_DIR/modules/bar/build.py" || true
 step "Installing the Kinetic panel"
 rm -rf "$PLUGINS/kinetic"
 cp -r shell/kinetic "$PLUGINS/kinetic"

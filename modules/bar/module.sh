@@ -22,6 +22,8 @@ Usage: kinetic bar <command> [args]
   reset                   Clear every option
   preset <name>           $(jq -r '.presets | keys | join(" | ")' "$SCHEMA")
   build [--check]         Rebuild the kinetic.bar plugin from Omarchy's stock bar
+  sync [--notify]         Rebuild it only if Omarchy's bar or Kinetic changed since (after any update)
+  status [--json]         Whether kinetic.bar is built from this Omarchy's bar, and whole
   use                     Make kinetic.bar the active bar (builds it if needed)
   ui                      Open the Bar tab of the Kinetic panel
 
@@ -65,6 +67,16 @@ build() {
   [[ " $* " == *" --check "* ]] && return
   active_bar_is_kinetic && { omarchy-shell -q shell rescanPlugins >/dev/null 2>&1 || true; }
   return 0
+}
+
+# After an update of Omarchy (or of Kinetic), however it came: rebuild only what changed.
+# The shell's plugin watcher picks up a rebuilt kinetic.bar by itself. --notify tells the
+# desktop once when the bar cannot be built whole, and only while kinetic.bar is the bar.
+bar_sync() {
+  need python3
+  local args=(--sync)
+  [[ " $* " == *" --notify "* ]] && active_bar_is_kinetic && args+=(--notify)
+  python3 "$HERE/build.py" "${args[@]}"
 }
 
 use() {
@@ -115,6 +127,8 @@ case "$cmd" in
     ;;
   presets) jq -r '.presets | keys[]' "$SCHEMA" ;;
   build) build "$@" ;;
+  sync) bar_sync "$@" ;;
+  status) need python3; python3 "$HERE/build.py" --status "$@" ;;
   use) use ;;
   active) active_bar_is_kinetic && echo true || echo false ;;
   enable) "$KINETIC_HOME/kinetic" bar on ;;

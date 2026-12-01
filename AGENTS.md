@@ -33,7 +33,7 @@ modules/light/            the selection light's CLI over the engine's light_* op
 modules/wall/             C engine (src/, Makefile: make, gcc and pkg-config only), wallpapers/, integration/ (unit, picker, example config)
 modules/bar/schema.json   EVERY pill option: type, range, default (may depend on an earlier option), group, label
 modules/bar/qml/          PillSurface, PillRing, PillIslands, PillContent, PillGlass (copied into kinetic.bar)
-modules/bar/build.py      makes ~/.config/omarchy/plugins/kinetic.bar from the stock bar + 16 named hooks
+modules/bar/build.py      makes ~/.config/omarchy/plugins/kinetic.bar from the stock bar + structural hooks (core, islands, cycle); --sync, --status
 modules/bar/blur          Hyprland blur toggle (installed as kinetic-bar-blur)
 modules/motion/           schema.json (options, curves, presets) + motion.py: Hyprland toggle + engine timing; trip.py: pass-through trips cut into per-step curves
 modules/wall/src/motion.c workspace easing on Hyprland's curve, parallax pan (uParallax, lw_Shift on the image pass)
@@ -46,7 +46,7 @@ shell/kinetic/            the bar widget (Panel.qml, wallpaper and library) and 
 modules/wall/src/lens.c   rendered glass under the bar: capsules (socket), optics, placement. plugin.c: sends the plugin its settings
 modules/wall/src/mod_shell.c the guard: keeps Kinetic's layer the one on screen over the shell's background and covers and owe's layer
 modules/wall/src/layers.c reads Hyprland's j/layers (what is stacked over Kinetic's layer); json.c: the mini JSON walker it and mod_hyprland share
-integration/              Omarchy menu rows (menu.jsonc + menu.py), post-update hook
+integration/              Omarchy menu rows (menu.jsonc + menu.py), post-update hook (kinetic bar sync, kinetic glass plugin sync)
 THIRD-PARTY.md            notices for what Kinetic includes or follows (installed; Settings → Attributions lists them)
 docs/media.py             renders the README's images offscreen, in one theme (Hackerman)
 tests/                    run.sh runs everything offline: schema, model, motion, layers, lw_run and context renewal (C), hook check, Hyprland verify of presets,
@@ -60,7 +60,7 @@ make -C modules/wall -j                                        # the engine, int
 KINETIC_WALL_PATH=modules/wall/wallpapers modules/wall/build/kinetic-wall validate
 KINETIC_WALL_PATH=modules/wall/wallpapers modules/wall/build/kinetic-wall thumbnail topo /tmp/t.png 1920x1200 10 \
     --glass 10 0.6 0.35 "8,6,600,36,18"                        # the bar glass, offscreen
-python3 modules/bar/build.py --check                           # do all hooks still apply to this Omarchy's bar?
+python3 modules/bar/build.py --check --strict                  # does every part of the pill still fit this Omarchy's bar? (parses + compiles)
 python3 modules/bar/build.py --out /tmp/kb && /usr/lib/qt6/bin/qmlformat /tmp/kb/Bar.qml >/dev/null   # parses
 tests/run.sh                                                   # every offline test
 KINETIC_WALL_PATH=modules/wall/wallpapers modules/wall/build/kinetic-wall thumbnail topo /tmp/p.png 1920x1200 8 --parallax 0.25,0
@@ -108,10 +108,11 @@ Every user-visible change gets a line in `CHANGELOG.md` (Keep a Changelog) under
 | Engine signal | `~/.local/state/kinetic/signals/wall`: `on <pid>` while showing, `off` otherwise. It sits in its own directory because the bar's FileView fires on any change in that directory. The pid makes a restart visible, so the bar re-sends its capsules |
 | `bar.pill` in shell.json | Raw options; the bar normalizes them with `schema.js` against `KineticEnv.SCHEMA` |
 | `KineticEnv.js` | Generated into both plugins by `build.py` (install paths + schema). Never edit it by hand |
+| Bar build | `build.py` hooks the pill into the stock `Bar.qml` by structure, not text: `Sel` finds a block by type and own lines (`LeftModules` with `pool: horizontalPool`), `replace_line` a line by its start; edits keep the stock value (`set_prop` wraps it), `need_props` checks what the pill reads, `need_free` that what it adds is not taken. Hooks belong to a feature: `core` must apply (else the previous build stays, untouched), `islands` and `cycle` are left out when they don't (`pillIslandsBuilt: false`). The result must parse (qmlformat) and compile (`compile_error`: a scratch Quickshell with Omarchy's shell linked in compiles it, creates nothing). The manifest's `kinetic.sources` fingerprints the stock folder and Kinetic's inputs; `--sync` builds only when it differs, never retries a failed fingerprint, notifies once (`~/.local/state/kinetic/bar.json`). Run by the post-update hook and by `App.qml` at every service start (`kinetic bar sync --notify`), so updates outside `omarchy update` are followed. `tests/bar_build_test.py` applies every hook to rewrites of the stock bar (indentation, comments, order, values) |
 | Plugin ids | `kinetic.bar` (bar), `kinetic` (panel; IPC targets `kinetic`, `kinetic.data`) |
 | Hyprland toggle | `~/.local/state/omarchy/toggles/hypr/zz-kinetic-bar.lua`: must sort after `window-glassy.lua` |
 | Window blur toggle | `zz-kinetic-windows.lua` (same dir), written by `kinetic-window-blur on <mode> <opacity> <keep|replace> <clear|fade> [apps,...]` or `off` (a bare `on`, `all|floating|see-through`: blur off only, from an older engine): `decoration.blur.enabled = false`, Hyprland's blur off while window glass is on (unless `window_hypr_blur`: `keep`), and opacity rules fading the windows that get glass to `window_opacity` (the apps' classes and tags, `float = true`, or every class; none at 1), since Omarchy 4.6 makes no app see-through by itself. With `clear` (`window_clear_terminals`) terminals are not faded: the script keeps a `# kinetic-glass begin/end` block (the background's opacity) in the current theme's `alacritty.toml`, `kitty.conf`, `ghostty.conf` and `foot.ini`, reloads the terminals, and puts the blocks back after a theme change (`kinetic-window-blur theme`, from the `theme-set.d/kinetic-glass` hook, using the last line saved in `~/.local/state/kinetic/window-glass`); `off` and `fade` take them out exactly. The engine (plugin.c) runs it from beside its own binary while `window_glass` is not off, again when any of those options change, and with `off` when it stops |
-| Hyprland plugin | `~/.local/lib/kinetic/kinetic-glass.so` (+ `.hyprland`: the Hyprland commit it was built for), loaded by the toggle `kinetic-plugin.lua` (`hl.plugin.load`; Hyprland loads and unloads config plugins on reload). Built by install.sh and `kinetic glass plugin build`, rebuilt by the post-update hook when the headers' commit changes. Refuses a mismatched Hyprland (hash check), never loads into one. Per frame: lights after the background layer (`RENDER_POST_WALLPAPER`); each covered window a `DECORATION_LAYER_BOTTOM` decoration that copies what is behind it from the frame and draws the glass; damage touching a covered window widens to all of it plus the frost's reach (`widenDamage`, as live blur does). Corners use Hyprland's rounding test (`rounding.glsl`, `rounding_power`). Test changes in a nested Hyprland first (it renders only while its window is visible) |
+| Hyprland plugin | `~/.local/lib/kinetic/kinetic-glass.so` (+ `.hyprland`: the Hyprland commit it was built for), loaded by the toggle `kinetic-plugin.lua` (`hl.plugin.load`; Hyprland loads and unloads config plugins on reload). Built by install.sh and `kinetic glass plugin build`, rebuilt by `kinetic glass plugin sync` (the post-update hook, and the app at the shell's start) when the headers' commit is not the one it was built for. Refuses a mismatched Hyprland (hash check), never loads into one. Per frame: lights after the background layer (`RENDER_POST_WALLPAPER`); each covered window a `DECORATION_LAYER_BOTTOM` decoration that copies what is behind it from the frame and draws the glass; damage touching a covered window widens to all of it plus the frost's reach (`widenDamage`, as live blur does). Corners use Hyprland's rounding test (`rounding.glsl`, `rounding_power`). Test changes in a nested Hyprland first (it renders only while its window is visible) |
 | See-through windows | `window_glass see-through`: the opacity Hyprland draws the window at right now (`WINDOW_ALPHA_ACTIVE`) ≤ 0.95 (Kinetic's own fade, Omarchy's Glassy, a rule of the user's), or on `window_glass_apps` (classes, `prefix*`, Hyprland tags; default `terminal`, Omarchy's tag for every terminal). Decided by the plugin on every frame |
 | App window | `App.qml`'s `open` maps the window afresh every time: Hyprland closing it (Super + W) leaves Quickshell's `visible` true |
 | Menu | Rows between `// kinetic:begin` and `// kinetic:end`; `integration/menu.py` adds and removes them, rewriting the file only on a change and keeping two backups beside it (`.kinetic-original`, the menu before Kinetic first changed it; `.kinetic-backup`, before the latest change). Nested by dotted id: `appearance.kinetic` holds the app's pages and the `appearance.kinetic.wallpaper` submenu (wallpaper actions and the wall module's pages) |
@@ -133,6 +134,14 @@ Motion options work the same way (`modules/motion/schema.json`). A new
 Hyprland style must pass `Hyprland --verify-config`; `tests/run.sh` checks every
 preset with it. Leaf names: `hyprctl animations`.
 
+## Changing the bar's hooks
+
+Find places by what does not change (a type plus a property that sets it
+apart, an id), never by a comment or a whole expression; wrap Omarchy's values
+instead of replacing them; name what you add `pill…`; put a hook that is not
+essential in an optional feature. Add a rewrite to `tests/bar_build_test.py`
+when a new hook depends on something that could move.
+
 ## Adding a module
 
 Create `modules/<name>/` with `module.json` and an executable `module.sh`
@@ -152,7 +161,7 @@ and a tab entry in `Panel.qml`.
   bar, so ask first. Check with `grim` and
   `journalctl --user --since -1min | grep -iE "kinetic|pill"`.
 - Don't change the user's live wallpaper or bar to test something; use the
-  offscreen `thumbnail`/`bench`/`validate` and `build.py --check`.
+  offscreen `thumbnail`/`bench`/`validate` and `build.py --check` (`kinetic bar sync` from the repo rebuilds the live bar).
 - Kinetic builds with what Omarchy ships (`omarchy-base.packages` and what those
   pull in): make, gcc, pkg-config, jq, python, Wayland, GLES, image libraries,
   PipeWire, Hyprland's headers. A new build dependency needs a very good reason.

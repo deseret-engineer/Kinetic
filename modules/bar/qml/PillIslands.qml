@@ -8,7 +8,7 @@ Item {
   property var glass: null
   property Item startList: null
   property Item endList: null
-  property var centerGroup: null  // CenterModules / CenterSections: groupStart, groupEnd, hasContent
+  property var centerGroup: null  // CenterModules / CenterSections: pillGroupStart, pillGroupEnd, pillHasContent (build.py adds them)
 
   visible: !!bar && bar.pillIslands
   readonly property bool vertical: !!bar && bar.vertical
@@ -39,9 +39,9 @@ Item {
     b: shown ? islands.along(islands.startList) + islands.extent(islands.startList) + islands.inset : 0
   }
   Island {
-    shown: !!islands.centerGroup && islands.centerGroup.hasContent
-    a: shown ? islands.centerGroup.groupStart - islands.inset : 0
-    b: shown ? islands.centerGroup.groupEnd + islands.inset : 0
+    shown: !!islands.centerGroup && islands.centerGroup.pillHasContent
+    a: shown ? islands.centerGroup.pillGroupStart - islands.inset : 0
+    b: shown ? islands.centerGroup.pillGroupEnd + islands.inset : 0
   }
   Island {
     shown: !!islands.endList && islands.endList.visible && islands.extent(islands.endList) > 0
