@@ -195,7 +195,7 @@ void lw_config_load(void) {
   lw_dir_config(path, "wall.toml");
   lw_toml_free(c->doc);
   struct lw_toml *t = c->doc = lw_toml_load(path);
-  cpy(c->wallpaper, sizeof c->wallpaper, lw_toml_str(t, "", "wallpaper", "aurora"));
+  cpy(c->wallpaper, sizeof c->wallpaper, lw_toml_str(t, "", "wallpaper", "omarchy"));
   for (int i = 0; i < NOPTS; i++) {
     const struct opt *o = &opts[i];
     const char *dot = strchr(o->key, '.');

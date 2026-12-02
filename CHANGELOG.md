@@ -35,6 +35,8 @@ anything may change between releases.
 
 ### Changed
 
+- `wall`: Omarchy is the default wallpaper (it was Aurora): a new setup
+  shows it. A wallpaper you picked, or the one your `wall.toml` names, stays.
 - `wall`, Omarchy: a set hour is an hour of today laid over an even day (6 is
   today's sunrise, 18 its sunset), with the sun, the moon and the stars where
   they are then. Golden hour is a sunrise ahead now (hour 6.5), as is the
@@ -562,5 +564,6 @@ The first release. Changed and Fixed are against `0.1.0-dev`.
 - The wlr-layer-shell protocol file had lost its authors' notice; it is
   restored, and the glass plugin's corner code carries Hyprland's.
 
-[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.0
 [0.1.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.1.0
