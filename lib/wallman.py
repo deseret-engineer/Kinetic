@@ -34,7 +34,7 @@ MAX_WALLPAPERS = 64
 
 
 class Refused(Exception):
-    pass
+    """Something Kinetic won't do, with the reason to show the user."""
 
 
 def wall_bin():
@@ -52,8 +52,9 @@ def bundled_ids():
     """Wallpapers that ship with Kinetic (a wallpaper you add with the same id would hide one)."""
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share")
     ids = set()
-    for d in (os.path.join(data, "kinetic/wallpapers"), "/usr/local/share/kinetic/wallpapers", "/usr/share/kinetic/wallpapers",
-              os.path.join(modman.KINETIC_HOME, "modules/wall/wallpapers")):
+    places = (os.path.join(data, "kinetic/wallpapers"), "/usr/local/share/kinetic/wallpapers",
+              "/usr/share/kinetic/wallpapers", os.path.join(modman.KINETIC_HOME, "modules/wall/wallpapers"))
+    for d in places:
         if os.path.isdir(d):
             ids.update(n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n, "wallpaper.toml")))
     return ids
@@ -79,7 +80,8 @@ def wallpapers_in(root):
         return [root]
 
     def subdirs(d):
-        return [os.path.join(d, n) for n in sorted(os.listdir(d)) if not n.startswith(".") and os.path.isdir(os.path.join(d, n))]
+        names = [n for n in sorted(os.listdir(d)) if not n.startswith(".")]
+        return [os.path.join(d, n) for n in names if os.path.isdir(os.path.join(d, n))]
 
     found = [d for d in subdirs(root) if is_wallpaper(d)]
     if not found:  # e.g. a repository with its wallpapers in wallpapers/
@@ -92,6 +94,7 @@ def wallpapers_in(root):
 
 
 def toml_name(d):
+    """The wallpaper's name from its wallpaper.toml (before the first [section]), if it has one."""
     try:
         for line in open(os.path.join(d, "wallpaper.toml"), encoding="utf-8", errors="replace"):
             m = re.match(r'^\s*name\s*=\s*"([^"\n]{1,80})"', line)
@@ -105,6 +108,7 @@ def toml_name(d):
 
 
 def make_id(name):
+    """An id from a folder's name ("My Waves" -> my-waves), or '' when nothing is left of it."""
     i = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-_")[:48]
     return i if ID.match(i) else ""
 
@@ -117,8 +121,8 @@ def source_name(src):
         return ""
     if sub:
         return os.path.basename(sub.rstrip("/"))
-    name = os.path.basename(loc.rstrip("/"))
-    return re.sub(r"(\.git|\.zip|\.tar|\.tar\.gz|\.tgz|\.tar\.xz|\.txz|\.tar\.bz2)$", "", name, flags=re.I)
+    name = re.sub(r"\.git$", "", os.path.basename(loc.rstrip("/")), flags=re.I)
+    return modman.ARCHIVE_SUFFIX.sub("", name)
 
 
 def validate(d):
@@ -129,16 +133,14 @@ def validate(d):
         return "compiling it took over a minute"
     if r.returncode == 0:
         return ""
-    lines = [l.replace(d, os.path.basename(d)) for l in (r.stderr + r.stdout).strip().splitlines() if l.strip()]
+    said = (r.stderr + r.stdout).strip().splitlines()
+    lines = [line.replace(d, os.path.basename(d)) for line in said if line.strip()]
     return "\n".join(lines[-4:]) or "it does not compile"
 
 
-def confirm(question, yes):
-    return modman.confirm(question, yes)
-
-
 def add(src, as_id=None, yes=False):
-    """-> {"added": [{id, name, replaced}], "skipped": [{id, why}]}"""
+    """Fetches a source, compiles every wallpaper in it, and copies in the ones that build, after a yes.
+    -> {"added": [{id, name, replaced}], "skipped": [{id, why}]}"""
     os.makedirs(os.path.join(CONFIG, "kinetic"), exist_ok=True)
     stage = tempfile.mkdtemp(prefix="kinetic-wallpaper-")
     try:
@@ -146,25 +148,7 @@ def add(src, as_id=None, yes=False):
             root, record = modman.fetch(src, os.path.join(stage, "fetch"), find=find_root)
         except modman.Refused as e:
             raise Refused(str(e))
-        found = wallpapers_in(root)
-        if as_id and len(found) > 1:
-            raise Refused("--as names one wallpaper, and there are several here")
-        bundled, plan, skipped = bundled_ids(), [], []
-        for d in found:
-            folder = source_name(src) if d == root else os.path.basename(d.rstrip("/"))
-            wid = as_id or make_id(folder)
-            if not ID.match(wid or ""):
-                skipped.append({"id": os.path.basename(d), "why": "its folder name can't be an id (lowercase letters, digits, - and _): add it with --as <id>"})
-                continue
-            if wid in bundled and not as_id:
-                skipped.append({"id": wid, "why": f"a bundled wallpaper is called {wid}: add it under another id with --as <id>"})
-                continue
-            err = validate(d)
-            if err:
-                skipped.append({"id": wid, "why": "it does not compile:\n" + err})
-                continue
-            plan.append({"id": wid, "name": toml_name(d) or wid, "dir": d,
-                         "replaced": os.path.isdir(os.path.join(USER_DIR, wid))})
+        plan, skipped = plan_wallpapers(src, root, as_id)
         if not plan:
             return {"added": [], "skipped": skipped}
         if not yes:
@@ -173,24 +157,56 @@ def add(src, as_id=None, yes=False):
             for s in skipped:
                 print(f"  skipped {s['id']}: {s['why']}", file=sys.stderr)
             n = len(plan)
-            if not confirm(f"Add {n} wallpaper{'s' if n > 1 else ''} to {USER_DIR}?", yes):
+            if not modman.confirm(f"Add {n} wallpaper{'s' if n > 1 else ''} to {USER_DIR}?", yes):
                 raise Refused("nothing added")
         os.makedirs(USER_DIR, exist_ok=True)
         for p in plan:
-            dest = os.path.join(USER_DIR, p["id"])
-            tmp = dest + ".kinetic-new"
-            shutil.rmtree(tmp, ignore_errors=True)
-            shutil.copytree(p["dir"], tmp, ignore=shutil.ignore_patterns(".git"))
-            with open(os.path.join(tmp, RECORD), "w") as f:
-                json.dump(dict(record, added=int(time.time())), f)
-            if os.path.isdir(dest):
-                shutil.rmtree(dest)
-            os.rename(tmp, dest)
+            copy_in(p, record)
         # their previews, for the library (only the missing ones are drawn)
         subprocess.run([wall_bin(), "thumbnails"], capture_output=True, timeout=300)
         return {"added": [{k: p[k] for k in ("id", "name", "replaced")} for p in plan], "skipped": skipped}
     finally:
         shutil.rmtree(stage, ignore_errors=True)
+
+
+def plan_wallpapers(src, root, as_id):
+    """The wallpapers in what was fetched -> (the ones to add, the ones skipped with why): each needs an
+    id that a bundled wallpaper doesn't have, and must compile."""
+    found = wallpapers_in(root)
+    if as_id and len(found) > 1:
+        raise Refused("--as names one wallpaper, and there are several here")
+    bundled, plan, skipped = bundled_ids(), [], []
+    for d in found:
+        folder = source_name(src) if d == root else os.path.basename(d.rstrip("/"))
+        wid = as_id or make_id(folder)
+        if not ID.match(wid or ""):
+            skipped.append({"id": os.path.basename(d), "why": "its folder name can't be an id "
+                            "(lowercase letters, digits, - and _): add it with --as <id>"})
+            continue
+        if wid in bundled and not as_id:
+            skipped.append({"id": wid, "why": f"a bundled wallpaper is called {wid}: "
+                            "add it under another id with --as <id>"})
+            continue
+        err = validate(d)
+        if err:
+            skipped.append({"id": wid, "why": "it does not compile:\n" + err})
+            continue
+        plan.append({"id": wid, "name": toml_name(d) or wid, "dir": d,
+                     "replaced": os.path.isdir(os.path.join(USER_DIR, wid))})
+    return plan, skipped
+
+
+def copy_in(p, record):
+    """Copies a planned wallpaper into USER_DIR, with where it came from, swapping out the one it replaces."""
+    dest = os.path.join(USER_DIR, p["id"])
+    tmp = dest + ".kinetic-new"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(p["dir"], tmp, ignore=shutil.ignore_patterns(".git"))
+    with open(os.path.join(tmp, RECORD), "w") as f:
+        json.dump(dict(record, added=int(time.time())), f)
+    if os.path.isdir(dest):
+        shutil.rmtree(dest)
+    os.rename(tmp, dest)
 
 
 def remove(wid, yes=False):
@@ -201,7 +217,7 @@ def remove(wid, yes=False):
         if wid in bundled_ids():
             raise Refused(f"{wid} ships with Kinetic: only wallpapers you added can be removed")
         raise Refused(f"you have no wallpaper called {wid}")
-    if not confirm(f"Remove the wallpaper {wid} ({d})?", yes):
+    if not modman.confirm(f"Remove the wallpaper {wid} ({d})?", yes):
         raise Refused("nothing removed")
     # showing it now: move on first, so the screen is never left without one
     cur = subprocess.run([wall_bin(), "current"], capture_output=True, text=True)
@@ -212,17 +228,17 @@ def remove(wid, yes=False):
 
 
 def listing():
+    """The wallpapers you added: id, name, and where each came from."""
     out = []
     if os.path.isdir(USER_DIR):
         for n in sorted(os.listdir(USER_DIR)):
             d = os.path.join(USER_DIR, n)
             if not is_wallpaper(d):
                 continue
-            rec = {}
             try:
-                rec = json.load(open(os.path.join(d, RECORD)))
+                rec = modman.read_json(os.path.join(d, RECORD))
             except (OSError, ValueError):
-                pass
+                rec = {}
             out.append({"id": n, "name": toml_name(d) or n, "source": rec.get("source", "")})
     return out
 

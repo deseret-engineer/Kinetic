@@ -7,6 +7,19 @@ anything may change between releases.
 
 ## [Unreleased]
 
+### Security
+
+- Adding a module or a wallpaper from an archive keeps to its limits while the
+  archive's index is read, before anything is unpacked: the archive itself may
+  be at most about 80 MB, every entry counts (folders too: at most 5,000 files
+  and folders, 4,000 of them files, 64 MB in all), a zip with more entries than
+  that is refused before its directory is read, and a compressed tar is
+  unpacked no further than that while its headers are read. A folder is checked
+  the same way before it is copied, and a broken archive is refused with a
+  message rather than an error.
+
+## [0.2.1] - 2026-12-01
+
 ### Added
 
 - `wall`, Omarchy: the real sky. The sun and the moon are where they really are
@@ -564,6 +577,7 @@ The first release. Changed and Fixed are against `0.1.0-dev`.
 - The wlr-layer-shell protocol file had lost its authors' notice; it is
   restored, and the glass plugin's corner code carries Hyprland's.
 
-[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.1
 [0.2.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.0
 [0.1.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.1.0
