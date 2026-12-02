@@ -119,7 +119,7 @@ Plus `[themes]` (theme → wallpaper), `[monitors]` (pin per output) and
 | Battery | Level and charging state (`uBattery`, see `tide`); on battery the engine throttles or pauses |
 | Audio | PipeWire capture of what is playing, as `uAudio` and a spectrum texture; opened only while an audio wallpaper is visible |
 | Pointer | `uPointer` / `iMouse` for wallpapers that ask for it |
-| Time | `uDayTime`, local hours (`daylight`) |
+| Time | `uDayTime`, local hours (`daylight`); `uPlace` (where and which day) for wallpapers that work the sky out themselves |
 | The sun | `uSun`: sunrise and sunset where you are today, and how high the sun climbs, worked out by the engine with no network from the date and a place: the coordinates of Omarchy's weather location, else where the weather helper last found it, else your time zone's. A wallpaper with `sun = true` also has the helper look the place up once a week (`kinetic-wall-weather --place`: geo.omarchy.org, as Omarchy's weather panel does) while Omarchy's location has no coordinates |
 | Weather | `uWeather` and `uWeather2` (sunrise, sunset, wind, temperature), read every 20 minutes while a wallpaper that shows follows it live (`kinetic-wall-weather`: Open-Meteo, at Omarchy's weather location); never otherwise |
 | Menu, picker, service | Menu entries, `kinetic-wall-pick`, and a systemd user unit |
@@ -433,6 +433,7 @@ paste in unchanged. `iPass` is the iteration index and `iCount` the vertex count
 | `vec4 uPointer` | smoothed x, y (0..1), presence, seconds since click |
 | `vec4 uWeather2` | sunrise and sunset there (hours, local time there; 6 and 18 before a reading), wind (0..1, 60 km/h and up is 1), temperature (°C). Like `uWeather`, only while a `weather` parameter is on `live` |
 | `float uThemeAge` | seconds since the theme last changed (1e6 before the first change) |
+| `vec4 uPlace` | where and when, for a wallpaper that works the sky out itself (the Omarchy wallpaper's sun, moon and stars): latitude and longitude (degrees, east positive; the place of The sun above), whole days from 2000-01-01 to today's local date, and the UTC offset in hours. With `uDayTime`, days since J2000.0 = z + (uDayTime - w) / 24 - 0.5: keep the whole days apart from the fraction in a float. `KINETIC_PLACE=lat,lon[,offset]` and `KINETIC_DATE=YYYY-MM-DD[THH:MM]` (the clock stands still at a given time) fix them, and iDate and uDayTime, for offscreen renders |
 | `vec4 uSun` | the sun where you are today: sunrise and sunset (local clock hours; sunset can pass 24), and the sine of its height at noon and at midnight. Its height at hour h: `asin((n + w) / 2 + (n - w) / 2 * cos((h - mid) * pi / 12))`, n and w the two sines, mid halfway between sunrise and sunset. Every wallpaper, always (no network: see The sun above) |
 | `vec2 iScreen` | the size of the picture the wallpaper makes (its last pass), in pixels, in every pass: a small buffer's own `iResolution` is not the screen's |
 | `vec4 uSound` | loudness, seconds since the last onset, its strength, onset count (0 / 1e4 when sound reactions are off) |

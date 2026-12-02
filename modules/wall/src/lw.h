@@ -22,6 +22,9 @@
 /* ---------- util ---------- */
 extern int lw_verbose;
 double lw_now(void); /* monotonic seconds */
+struct tm;
+void lw_local_time(struct tm *tm, double *secs);                       /* the local date and time (KINETIC_DATE) */
+bool lw_fixed_place(double *lat, double *lon, long *utc_offset);       /* KINETIC_PLACE */
 void lw_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 void lw_dbg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 char *lw_read_file(const char *path, size_t *len);
@@ -182,6 +185,10 @@ struct lw_sys {
    * hours, sunset past 24 where the day runs over midnight), and the sine of its height at
    * noon and at midnight; the place it was worked out for, and where that came from */
   float sun[4];
+  /* where and when, for wallpapers that work the sky out themselves (uPlace): latitude and
+   * longitude (degrees, east positive), whole days from 2000-01-01 to today's local date, the
+   * UTC offset in hours */
+  float place[4];
   double sun_lat, sun_lon;
   const char *sun_from;
 };
@@ -495,6 +502,7 @@ void lw_lens_draw(struct lw_output *o); /* after the frame, into the bound defau
 bool lw_lens_bounds(struct lw_output *o, int r[4]); /* where it draws (GL pixels); false: nowhere */
 bool lw_lens_active(const char *output);
 void lw_lens_draw_offscreen(GLuint fbo, int w, int h); /* the "offscreen" slot */
+extern float lw_lens_offscreen_scale; /* its logical pixel, in picture pixels (thumbnail --glass-scale) */
 /* The tint color chosen (glass_tint_color), in this theme; false when it is none: no tint at all. */
 bool lw_glass_tint(const struct lw_theme *t, float out[3]);
 void lw_lens_leave_context(void); /* before a context change: its copies are made again on the next draw */

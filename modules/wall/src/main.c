@@ -243,7 +243,7 @@ static int usage(FILE *f) {
         "  remove <id>                Remove a wallpaper you added   added: list them (kinetic wall only)\n"
         "  new <id>                   Scaffold a wallpaper in ~/.config/kinetic/wallpapers\n"
         "  validate [id|dir]          Compile a wallpaper (all of them if none given)\n"
-        "  thumbnail <id> <out.png> [WxH] [seconds] [--parallax x,y] [--since-switch s] [--glass <refract> <frost> <dispersion> <x,y,w,h,r;...> [bevel=..,curve=..,sat=..,bright=..,tint=..,spec=..,light=..]]\n"
+        "  thumbnail <id> <out.png> [WxH] [seconds] [--parallax x,y] [--since-switch s] [--glass-scale k] [--glass <refract> <frost> <dispersion> <x,y,w,h,r;...> [bevel=..,curve=..,sat=..,bright=..,tint=..,spec=..,light=..]]\n"
         "  thumbnails [--force]       Render previews into ~/.cache/kinetic/wall/thumbs\n"
         "  bench [id] [WxH] [scale] [--fps N] [--seconds S] [--passes] [--events]\n"
         "                             Measure GPU cost per frame, offscreen; with --fps, paced as on a\n"
@@ -302,6 +302,15 @@ int main(int argc, char **argv) {
     for (int i = 4; i + 1 < argc; i++)
       if (!strcmp(argv[i], "--since-switch")) {
         lw_thumb_switch = strtof(argv[i + 1], NULL);
+        for (int k = i; k + 2 <= argc; k++) argv[k] = argv[k + 2];
+        argc -= 2;
+        break;
+      }
+    /* --glass-scale <k>: the glass below in the logical pixels of a screen at scale k (the picture k times
+     * them), as the bar sends it on such a screen */
+    for (int i = 4; i + 1 < argc; i++)
+      if (!strcmp(argv[i], "--glass-scale")) {
+        lw_lens_offscreen_scale = lw_clampf(strtof(argv[i + 1], NULL), 0.25f, 8);
         for (int k = i; k + 2 <= argc; k++) argv[k] = argv[k + 2];
         argc -= 2;
         break;

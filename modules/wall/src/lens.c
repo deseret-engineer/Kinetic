@@ -388,4 +388,8 @@ bool lw_lens_bounds(struct lw_output *o, int r[4]) {
 }
 
 /* For `thumbnail --glass`: preview the glass offscreen, in a w x h frame. */
-void lw_lens_draw_offscreen(GLuint fbo, int w, int h) { draw(slot_for("offscreen", false), fbo, w, h, w, h); }
+float lw_lens_offscreen_scale = 1;
+void lw_lens_draw_offscreen(GLuint fbo, int w, int h) {
+  float k = lw_lens_offscreen_scale > 0 ? lw_lens_offscreen_scale : 1;
+  draw(slot_for("offscreen", false), fbo, w, h, (int)lroundf(w / k), (int)lroundf(h / k));
+}

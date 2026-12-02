@@ -262,7 +262,9 @@ static void load_place(void) {
   omarchy_settings(dir);
   snprintf(path, sizeof path, "%s/weather.json", dir);
   place_written = 0;
-  if (coords(path, &lat, &lon, NULL)) {
+  if (lw_fixed_place(&lat, &lon, NULL)) {
+    place_rank = 3, y->sun_from = "KINETIC_PLACE";
+  } else if (coords(path, &lat, &lon, NULL)) {
     place_rank = 3, y->sun_from = "omarchy";
   } else {
     lw_dir_state(path, "place.json");
@@ -332,9 +334,8 @@ void lw_sun_set_wanted(bool on) {
 /* Once a frame (every render, the offscreen ones too): the place when it changed, the sun
  * when the day, the UTC offset or the place did */
 void lw_sun_tick(void) {
-  time_t now = time(NULL);
   struct tm tm;
-  localtime_r(&now, &tm);
+  lw_local_time(&tm, NULL);
   bool moved = place_dirty;
   if (place_dirty) {
     place_dirty = false;
@@ -344,6 +345,10 @@ void lw_sun_tick(void) {
     sun_yday = tm.tm_yday;
     sun_off = tm.tm_gmtoff;
     sun_compute(&tm);
+    /* uPlace: whole days from 2000-01-01 to today's local date (exact in a float for ages) */
+    struct tm day = {.tm_year = tm.tm_year, .tm_mon = tm.tm_mon, .tm_mday = tm.tm_mday};
+    E.sys.place[0] = (float)E.sys.sun_lat, E.sys.place[1] = (float)E.sys.sun_lon;
+    E.sys.place[2] = (float)((timegm(&day) - 946684800) / 86400), E.sys.place[3] = (float)(tm.tm_gmtoff / 3600.0);
     place_check();
   }
 }

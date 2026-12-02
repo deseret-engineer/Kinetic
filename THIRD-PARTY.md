@@ -77,6 +77,24 @@ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
+### The moon's map
+
+`modules/wall/wallpapers/omarchy/moon.jpg` is the 1024 × 512 color map of the
+moon from NASA's Scientific Visualization Studio's
+[CGI Moon Kit](https://svs.gsfc.nasa.gov/4720) (Ernie Wright), made from the
+Lunar Reconnaissance Orbiter Camera's mosaics: the face of the Omarchy
+wallpaper's moon. Public domain (NASA); credit: NASA's Scientific Visualization
+Studio.
+
+### The Yale Bright Star Catalog
+
+`modules/wall/wallpapers/omarchy/stars.png` holds the positions, brightness and
+colors of the 9,096 stars of the
+[Bright Star Catalogue, 5th Revised Edition](http://tdc-www.harvard.edu/catalogs/bsc5.html)
+(Hoffleit and Warren, 1991; Yale University Observatory), packed by
+`modules/wall/wallpapers/omarchy/tools/stars.py`: the Omarchy wallpaper's stars.
+Public domain; the catalog itself is not included.
+
 ## Credited
 
 - **lowbias32** by Chris Wellons, from
@@ -90,6 +108,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 - **NOAA's Global Monitoring Laboratory**, "General Solar Position Calculations"
   (public domain): the approximation of the equation of time and the sun's
   declination the engine works sunrise, sunset and the sun's height out with (`uSun`).
+- **Paul Schlyter**, "[How to compute planetary positions](https://stjarnhimlen.se/comp/ppcomp.html)":
+  the orbital elements and the moon's largest perturbations the Omarchy wallpaper
+  works out where the sun and the moon are with (`om_sunMoon` in its `common.glsl`).
 - **[tzdata](https://www.iana.org/time-zones)** (public domain), read where your
   system keeps it: the place of your time zone, for the sun before anything
   better is known. Nothing of it is included.

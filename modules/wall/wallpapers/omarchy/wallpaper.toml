@@ -32,7 +32,7 @@ group = "Mark"
 type = "choice"
 label = "Made of"
 options = ["glass", "chrome", "neon", "solid", "hologram"]
-default = "glass"
+default = "neon"
 
 [param.colors]
 type = "choice"
@@ -143,7 +143,7 @@ default = "natural"
 [param.timeMode]
 type = "choice"
 label = "Time of day"
-description = "Live: the sun rises, climbs and sets as it does where you are today. Set: an hour of an even day, up at 6 and down at 18"
+description = "Live: the sky as it is where you are, now. Set: an hour of today laid over an even day (6 is today's sunrise, 18 its sunset), the sun, moon and stars where they are then. The view faces east"
 options = ["live", "set"]
 default = "live"
 when = "!live"
@@ -153,26 +153,34 @@ label = "Hour"
 min = 0
 max = 24
 step = 0.25
-default = 17.75
+default = 6.5
 when = "!live&timeMode=set"
 
 [param.moon]
 type = "choice"
 label = "Moon"
-description = "In tonight's phase, always full, or none"
+description = "Where it really is, in its real phase (NASA's map of it on it), always full, or none"
 options = ["phase", "full", "off"]
 default = "phase"
 
 [param.moonSize]
-label = "Moon size"
-min = 0.5
-max = 5
-step = 0.1
-default = 2.2
-when = "moon!=off"
+label = "Sun and moon size"
+description = "Times their real size (half a degree across, both): the moon's seas and craters show from about 4"
+min = 1
+max = 12
+step = 0.5
+default = 5
+
+[param.heading]
+type = "choice"
+label = "Looking toward"
+description = "The sun and moon: the view turns with them, to the sunrise, across the day, to the sunset, then the moon from its rise to its set (each a little right of the mark). Or always one way"
+options = ["the sun and moon", "east", "south", "west", "north"]
+default = "the sun and moon"
 
 [param.stars]
 label = "Stars"
+description = "The real ones, where they are (the Yale Bright Star Catalog's 9,096, to magnitude 6.5), and the Milky Way"
 min = 0
 max = 1
 step = 0.05
@@ -258,7 +266,7 @@ label = "Wind"
 min = 0
 max = 2
 step = 0.05
-default = 0.7
+default = 0.25
 when = "!live"
 
 # ---------- the sea ----------
@@ -268,7 +276,7 @@ label = "Waves"
 min = 0
 max = 2.5
 step = 0.05
-default = 1.0
+default = 0.3
 
 [param.clickRipples]
 type = "bool"
@@ -651,7 +659,7 @@ default = "high"
 
 [preset."Golden hour"]
 timeMode = "set"
-hour = 17.75
+hour = 6.5
 clouds = 0.35
 rain = 0.0
 material = "glass"
@@ -660,7 +668,7 @@ material = "glass"
 timeMode = "set"
 hour = 0.5
 material = "neon"
-glow = 1.6
+glow = 0.6
 clouds = 0.2
 rain = 0.0
 
@@ -763,7 +771,7 @@ active_for = 3          # the camera and the transition, every frame for a while
 active_after = ["workspace", "theme", "click", "beat", "pointer"]
 hz = 15
 shader = "frame.frag"
-size = [45, 1]
+size = [46, 1]
 damage = "none"
 format = "rgba32f"
 channels = ["@audio", "", "", "", "", "", "@logo"]
@@ -818,6 +826,24 @@ mipmap = 4
 every = 24
 channels = ["frame", "", "clouds", "@background"]
 
+# The stars: the Yale Bright Star Catalog's (stars.png), each where it really is now, here,
+# and their reflections in flat water: points into a screen of their own the heavens add
+[[buffer]]
+name = "starfield"
+draw = "points"
+count = 18432
+vertex = "stars.vert"
+shader = "stars.frag"
+blend = "add"
+damage = "none"
+scale = 1.0
+format = "r11g11b10f"
+moved = 42
+every = 96
+active_after = ["theme"]
+active_for = 2.5
+channels = ["frame", "stars.png"]
+
 # The sky without its clouds, for the camera as it is (and below the horizon, what flat water
 # mirrors of it): it changes with the hour, so every 96th frame, and at once when the camera has
 # moved (moved: where it looks, lw_Frame[42]), every frame while the theme changes
@@ -831,7 +857,7 @@ format = "r11g11b10f"
 every = 96
 active_after = ["theme"]
 active_for = 2.5
-channels = ["frame", "", "", "@background"]
+channels = ["frame", "", "", "@background", "moon.jpg", "starfield"]
 
 # The sky with its clouds: the scene's passes read it in channel 1. The clouds drift slowly, so
 # every 24th frame, at once when the camera has moved (a slide), every frame while the theme

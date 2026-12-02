@@ -19,7 +19,6 @@ const float BLOCK = 0.13;   // one block of the mark, in world units, at Size 1
 bool om_known() { return uWeather.w > 0.5; }
 bool om_liveTime() { return live > 0.5 || timeMode < 0.5; }
 bool om_liveMode(float mode) { return (live > 0.5 || mode > 0.5) && om_known(); }
-float om_hourNow() { return om_liveTime() ? uDayTime : hour; }
 float om_cover() { return om_liveMode(cloudMode) ? uWeather.x : clouds; }
 float om_rainNow() { return om_liveMode(rainMode) ? uWeather.y : rain; }
 float om_windNow() { return live > 0.5 && om_known() ? uWeather2.z * 2.0 : wind; }
@@ -32,30 +31,103 @@ bool om_snowing() {
   if (precip > 1.5) return true;
   return precip < 0.5 && om_liveMode(rainMode) && uWeather2.w < 1.0;
 }
-// The sun today: sunrise and sunset (local hours), the sine of its height at noon and at
-// midnight. Live: where you are on today's date (uSun: the engine works it out from your place);
-// a set hour: a standard day (up at 6, down at 18, 50 degrees high at noon), so that a preset's
-// hour looks the same in any season and anywhere.
-vec4 om_sunDay() { return om_liveTime() ? uSun : vec4(6.0, 18.0, 0.766, -0.766); }
-// How far round the sky the sun is at hour h: 0..pi across the day, pi..2pi across the night
-// (where it is across the view: it rises on the left and sets on the right)
-float om_solarAngle(float h, vec2 win) {
-  float len = clamp(win.y - win.x, 0.5, 23.5);
-  float since = mod(h - win.x, 24.0);
-  if (since <= len) return since / len * PI;
-  return PI + (since - len) / (24.0 - len) * PI;
+// ---------- the real sky: where the sun, the moon and the stars are ----------
+// The hour the sky is drawn for (local clock hours): live, now; a set hour, on a standard day
+// laid over today's real one (6 is today's sunrise, 18 its sunset, the hours between spread
+// evenly, the night's likewise), so a preset's hour means the same light in any season and
+// anywhere, while the sun, the moon and the stars are where they really are at that time.
+float om_skyHour() {
+  if (om_liveTime()) return uDayTime;
+  float day = clamp(uSun.y - uSun.x, 0.5, 23.5), h = mod(hour, 24.0);
+  if (h >= 6.0 && h <= 18.0) return uSun.x + (h - 6.0) / 12.0 * day;
+  return mod(uSun.y + mod(h - 18.0, 24.0) / 12.0 * (24.0 - day), 24.0);
 }
-// a direction in the sky at height el, az across the view (0 straight ahead, the camera
-// looking down -z)
-vec3 om_skyDir(float el, float az) { return vec3(sin(az) * cos(el), sin(el), -cos(az) * cos(el)); }
-// on the moon's path: angle a round it, as high as top at most, turned by az0
-vec3 om_skyPath(float a, float top, float az0) { return om_skyDir(sin(a) * top, -cos(a) * 0.45 + az0); }
-// The moon's phase, 0 new .. 0.5 full .. 1 (from the date: within a day), or always full
-float om_moonPhase() {
-  if (moon > 0.5) return 0.5;
-  float m = iDate.y + 1.0;
-  float k = (iDate.x - 2000.0) * 365.25 + floor(275.0 * m / 9.0) - 2.0 * floor((m + 9.0) / 12.0) + iDate.z - 30.0 + iDate.w / 86400.0;
-  return fract((k - 5.85) / 29.530589);        // days from the new moon of 6 January 2000
+// Days from J2000.0 (2000-01-01 12:00 UT) at local hour h of today, as whole days (exact in a
+// float) and the rest, so that fast angles keep their precision (uPlace: the engine's place,
+// today's date, the UTC offset)
+const float DEG = PI / 180.0;
+vec2 om_jday(float h) { return vec2(uPlace.z, (h - uPlace.w) / 24.0 - 0.5); }
+// a + rate * days, in radians, the whole days' part reduced apart
+float om_ang(float a, float rate, vec2 d) { return mod(a + mod(rate * d.x, 360.0) + rate * d.y, 360.0) * DEG; }
+// local sidereal time (IAU's GMST, plus the longitude), radians
+float om_lst(vec2 d) { return om_ang(280.46061837 + uPlace.y, 0.98564736629, d) + d.y * 360.0 * DEG; }
+// Which way the view looks (Looking toward): its azimuth, radians from north through east. The
+// frame pass works it out (om_setup) and every other pass reads it back (om_load); east until then.
+float gHeading = 1.5707963;
+// a direction given by how far east, north and up it goes, in the world: ahead (-z) is the
+// heading, right (+x) a quarter turn clockwise from it
+vec3 om_enuToWorld(float east, float north, float up) {
+  float c = cos(gHeading), s = sin(gHeading);
+  return vec3(c * east - s * north, up, -(s * east + c * north));
+}
+// and back: a world direction's azimuth (radians from north through east)
+float om_azimuth(vec3 w) {
+  float c = cos(gHeading), s = sin(gHeading);
+  return atan(c * w.x - s * w.z, -s * w.x - c * w.z);
+}
+// A direction on the celestial sphere (unit vector, equator of date: x to the equinox, z to
+// the pole) as the world sees it at sidereal time lst, up being up
+vec3 om_eqToWorld(vec3 q, float lst) {
+  float lat = uPlace.x * DEG, c = cos(lst), s = sin(lst);
+  float hx = c * q.x + s * q.y, hy = c * q.y - s * q.x;                   // cos dec cos H, -cos dec sin H
+  float north = q.z * cos(lat) - hx * sin(lat), up = q.z * sin(lat) + hx * cos(lat);
+  return om_enuToWorld(hy, north, up);
+}
+vec3 om_eclToEq(float lon, float lat, float ecl) {
+  vec3 v = vec3(cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat));
+  return vec3(v.x, v.y * cos(ecl) - v.z * sin(ecl), v.y * sin(ecl) + v.z * cos(ecl));
+}
+// The sun and the moon at local hour h, from Paul Schlyter's "How to compute planetary
+// positions" (the sun to about an arcminute; the moon to a few, with its twelve largest
+// perturbations and the parallax that lowers it by up to a degree near the horizon). toSun,
+// toMoon: world directions; returns the moon's lit fraction (0 new .. 1 full)
+float om_sunMoon(float h, out vec3 toSun, out vec3 toMoon) {
+  vec2 d = om_jday(h), ds = d + vec2(0.0, 1.5);                           // (Schlyter counts from 1999-12-31 0:00)
+  float lst = om_lst(d), ecl = (23.4393 - 3.563e-7 * (ds.x + ds.y)) * DEG;
+  // the sun
+  float ws = (282.9404 + 4.70935e-5 * (ds.x + ds.y)) * DEG, es = 0.016709;
+  float Ms = om_ang(356.0470, 0.9856002585, ds);
+  float E = Ms + es * sin(Ms) * (1.0 + es * cos(Ms));
+  float sv = atan(sqrt(1.0 - es * es) * sin(E), cos(E) - es);
+  toSun = om_eqToWorld(om_eclToEq(sv + ws, 0.0, ecl), lst);
+  // the moon
+  float N = om_ang(125.1228, -0.0529538083, ds), wm = om_ang(318.0634, 0.1643573223, ds);
+  float Mm = om_ang(115.3654, 13.0649929509, ds), em = 0.0549, inc = 5.1454 * DEG;
+  E = Mm + em * sin(Mm) * (1.0 + em * cos(Mm));
+  E -= (E - em * sin(E) - Mm) / (1.0 - em * cos(E));
+  float xv = 60.2666 * (cos(E) - em), yv = 60.2666 * sqrt(1.0 - em * em) * sin(E);
+  float v = atan(yv, xv), r = length(vec2(xv, yv)), vw = v + wm;
+  vec3 hp = r * vec3(cos(N) * cos(vw) - sin(N) * sin(vw) * cos(inc), sin(N) * cos(vw) + cos(N) * sin(vw) * cos(inc), sin(vw) * sin(inc));
+  float lon = atan(hp.y, hp.x), lat = atan(hp.z, length(hp.xy));
+  float Ls = Ms + ws, Lm = Mm + wm + N, D = Lm - Ls, F = Lm - N;
+  lon += (-1.274 * sin(Mm - 2.0 * D) + 0.658 * sin(2.0 * D) - 0.186 * sin(Ms) - 0.059 * sin(2.0 * Mm - 2.0 * D)
+          - 0.057 * sin(Mm - 2.0 * D + Ms) + 0.053 * sin(Mm + 2.0 * D) + 0.046 * sin(2.0 * D - Ms) + 0.041 * sin(Mm - Ms)
+          - 0.035 * sin(D) - 0.031 * sin(Mm + Ms) - 0.015 * sin(2.0 * F - 2.0 * D) + 0.011 * sin(Mm - 4.0 * D)) * DEG;
+  lat += (-0.173 * sin(F - 2.0 * D) - 0.055 * sin(Mm - F - 2.0 * D) - 0.046 * sin(Mm + F - 2.0 * D)
+          + 0.033 * sin(F + 2.0 * D) + 0.017 * sin(2.0 * Mm + F)) * DEG;
+  r += -0.58 * cos(Mm - 2.0 * D) - 0.46 * cos(2.0 * D);
+  // seen from where you are on the Earth's surface, not its center
+  vec3 geo = om_eqToWorld(om_eclToEq(lon, lat, ecl), lst);
+  toMoon = normalize(geo * r - vec3(0.0, 1.0, 0.0));
+  return 0.5 - 0.5 * dot(toSun, toMoon);
+}
+// the celestial pole, in the world (the moon's north and the stars turn about it)
+vec3 om_pole() { return om_enuToWorld(0.0, cos(uPlace.x * DEG), sin(uPlace.x * DEG)); }
+
+// The heading to look toward (Looking toward): one way, or following the sky: the sun while it
+// is up or near (sunrise ahead, across the day, sunset ahead), the moon at night while it is up
+// (moonrise to moonset), where the sun is under the horizon otherwise; the one followed a little
+// right of the mark, so the mark never hides it. sun, moon: their world directions now.
+float om_headingFor(vec3 sun, vec3 moonDir) {
+  int f = int(heading + 0.5);
+  if (f > 0) return float(f) * 0.5 * PI - (f == 4 ? 2.0 * PI : 0.0);   // east, south, west, north
+  // (turned toward each a little before it rises, so each rise is framed, the turns made in the dark)
+  float day = smoothstep(-0.2, -0.03, sun.y);
+  float m = (1.0 - day) * (moon > 1.5 ? 0.0 : smoothstep(-0.12, -0.02, moonDir.y));
+  float as = om_azimuth(sun), am = om_azimuth(moonDir);
+  vec2 v = vec2(sin(as), cos(as)) * (1.0 - m) + vec2(sin(am), cos(am)) * m;
+  if (dot(v, v) < 1e-6) v = vec2(sin(as), cos(as));
+  return atan(v.x, v.y) - 18.0 * DEG;
 }
 
 // by the Quality setting
@@ -411,16 +483,24 @@ void om_transition() {
 void om_setup() {
   float t = iTime;
   // the time, the sun, the moon
-  float h = om_hourNow();
-  // the sun as high as it really is at that hour (from its height at noon and at midnight, by
-  // the hour angle), across the view from left (rising) to right (setting)
-  vec4 sd = om_sunDay();
-  float a = om_solarAngle(h, sd.xy);
-  float ha = (h - (sd.x + sd.y) * 0.5) * (PI / 12.0);
-  gSun = om_skyDir(asin(clamp((sd.z + sd.w) * 0.5 + (sd.z - sd.w) * 0.5 * cos(ha), -1.0, 1.0)), -cos(a) * 0.45);
-  gMoon = om_skyPath(a + PI, 0.3, 0.32);                // low, and right of the mark: its path on the sea in view
+  // the sun and the moon where they really are at that hour, here, today; the view turned
+  // toward them (or one way: Looking toward), easing there from where it looked last frame (at
+  // most 6 degrees a second: the turn from the sun to the moon at dusk is a slow pan)
+  gHeading = 0.5 * PI;
+  gPhase = om_sunMoon(om_skyHour(), gSun, gMoon);
+  float want = om_headingFor(gSun, gMoon);
+  vec4 was = lw_Frame[45];
+  float to = want;
+  if (was.y > 0.5 && iFrame > 1 && int(heading + 0.5) == int(was.z + 0.5)) {
+    float d = mod(want - was.x + PI, 2.0 * PI) - PI, most = 6.0 * DEG * max(iTimeDelta, 0.0);
+    to = was.x + clamp(d, -most, most);
+  }
+  float as = om_azimuth(gSun), es = asin(clamp(gSun.y, -1.0, 1.0)), am = om_azimuth(gMoon), em = asin(clamp(gMoon.y, -1.0, 1.0));
+  gHeading = mod(to, 2.0 * PI);
+  gSun = om_enuToWorld(sin(as) * cos(es), cos(as) * cos(es), sin(es));
+  gMoon = om_enuToWorld(sin(am) * cos(em), cos(am) * cos(em), sin(em));
+  if (moon > 0.5) gPhase = 1.0;                                           // always full
   gDay = smoothstep(-0.1, 0.18, gSun.y);
-  gPhase = om_moonPhase();
   // the weather
   gCover = om_cover();
   gRain = om_rainNow();
@@ -430,14 +510,14 @@ void om_setup() {
   gOver = clamp(gCover * gCover * 0.8 + gRain * 0.7, 0.0, 1.0);
   gSunCol = mix(vec3(1.0, 0.95, 0.88), vec3(1.0, 0.45, 0.16), exp(-max(gSun.y, 0.0) * 6.0))
           * 3.0 * smoothstep(-0.05, 0.08, gSun.y) * (1.0 - 0.85 * gOver);
-  float lit = moon > 1.5 ? 0.0 : 0.25 + 0.75 * (0.5 - 0.5 * cos(gPhase * 2.0 * PI));   // a full moon lights the sea most
+  float lit = moon > 1.5 ? 0.0 : 0.15 + 0.85 * gPhase;                     // a full moon lights the sea most
   gMoonCol = vec3(0.55, 0.62, 0.8) * 0.3 * lit * smoothstep(-0.05, 0.1, gMoon.y) * (1.0 - gDay) * (1.0 - 0.8 * gOver);
   gFlash = om_flashNow();
   om_skyColors();
   om_transition();
 
   // the mark: it bobs and rocks, a little turned (it is 3D)
-  float yaw = 0.28 + sway * (0.3 * sin(t * 0.11) + 0.08 * sin(t * 0.37));
+  float yaw = sway * (0.3 * sin(t * 0.11) + 0.08 * sin(t * 0.37));       // facing you, rocking a little either way
   float pitch = sway * 0.05 * sin(t * 0.23), roll = sway * 0.03 * sin(t * 0.19 + 1.0);
   vec3 shift = vec3(0.0);
   vec2 ptr = (uPointer.xy - 0.5) * uPointer.z;
@@ -509,7 +589,7 @@ vec3 om_deep() {
 // om_setup() is a few hundred operations, the same for every pixel. The frame pass
 // (frame.frag, uniforms = true) runs it for 20 pixels; the engine copies them, on the GPU, into
 // the uniforms every pass after reads (lw_Frame): no work and no texture reads per pixel.
-const int OM_FRAME = 45;   // 24 values, the equalizer's 15 columns, the sea's and the picture's rectangles, where the
+const int OM_FRAME = 46;   // 24 values, the equalizer's 15 columns, the sea's and the picture's rectangles, where the
                            // mark is, where the camera looks, the particles' and the cubes' rectangles
 // Where the mark (or its reflection) can be all through a turn, flip, dive or glitch, whatever
 // its turn: the box round the sphere it turns in, from its center at rest down as far as a dive
@@ -573,6 +653,7 @@ vec4 om_pack(int i) {
     vec2 m = (gMarkBox.zw - gMarkBox.xy) * 0.1 * transitionStrength + 0.03, r = (gMirrorBox.zw - gMirrorBox.xy) * 0.1 * transitionStrength + 0.03;
     return vec4(min(gMarkBox.xy - m, gMirrorBox.xy - r), max(gMarkBox.zw + m, gMirrorBox.zw + r));
   }
+  if (i == 45) return vec4(gHeading, 1.0, heading, 0.0);                  // which way it looks (for the next frame, and the other passes)
   if (i == 44) return (gTrMode == 1 && gTrK >= 0.0) || (gTrLast == 1 && gTrAfter < 0.15) ? vec4(0.0, 0.0, 1.0, 1.0) : vec4(0.0);
   // the sea's rectangle (its pass's scissor): the rows below the horizon, and a few over it;
   // the whole screen while the camera may move (a transition, a switch's slide just now)
@@ -621,6 +702,7 @@ vec4 om_pack(int i) {
 }
 void om_load() {
   vec4 v;
+  gHeading = lw_Frame[45].x;
   v = lw_Frame[0]; gSun = v.xyz; gDay = v.w;
   v = lw_Frame[1]; gMoon = v.xyz; gPhase = v.w;
   v = lw_Frame[2]; gSunCol = v.xyz; gCover = v.w;
@@ -680,52 +762,54 @@ vec3 om_backdrop(vec3 rd) {
   vec3 c = pow(textureLod(iChannel3, uv, 0.0).rgb, vec3(2.2));       // (textures are bottom up, like the screen)
   return mix(c * mix(0.35, 1.0, gDay), vec3(lw_luma(c)) * 0.4, gOver * 0.6);
 }
-// The moon in its phase: lit from the side the sun is on, the rest faint with earthshine,
-// its seas darker
-vec3 om_moonDisk(vec3 rd) {
-  if (moon > 1.5) return vec3(0.0);
-  float rad = 0.0085 * moonSize;
-  float cd = dot(rd, gMoon);
-  vec3 halo = vec3(0.5, 0.6, 0.8) * 0.05 * exp((cd - 1.0) * 900.0 / moonSize);
-  if (cd < 1.0 - rad * rad * 1.3) return halo * (1.0 - gDay * 0.85) * (1.0 - gOver * 0.9);
-  vec3 mr = normalize(cross(gMoon, vec3(0.0, 1.0, 0.0))), mu = cross(mr, gMoon);
-  vec2 q = vec2(dot(rd, mr), dot(rd, mu)) / rad;
-  float r2 = dot(q, q);
-  float c = cos(gPhase * 2.0 * PI), side = sqrt(max(1.0 - q.y * q.y, 0.0));
-  float lit = gPhase < 0.5 ? smoothstep(c * side - 0.04, c * side + 0.04, q.x) : smoothstep(-c * side + 0.04, -c * side - 0.04, q.x);
-  float disk = smoothstep(1.0, 0.96, r2);
-  float seas = 0.74 + 0.16 * lw_noise(q * 2.3 + 7.0) + 0.1 * lw_noise(q * 6.1 + 3.0);
-  float limb = 0.8 + 0.2 * sqrt(max(1.0 - r2, 0.0));
-  vec3 face = vec3(1.0, 0.97, 0.9) * seas * limb;
-  return (face * (lit * 5.0 + 0.03) * disk + halo) * (1.0 - gDay * 0.85) * (1.0 - gOver * 0.9);
+// The moon as it is: a ball lit by the sun from where the sun really is (so its phase, and the
+// side it is lit from), its own face on it (moon.jpg: NASA's map, the near side toward us, its
+// north toward the celestial pole) where the pass has it (textured; else an even gray), shaded
+// as the moon's dust is (Lommel-Seeliger: a full moon looks flat), the rest faint with
+// earthshine. Its size: its own (a quarter of a degree across, half), times Sun and moon size.
+// Alpha: how much of the pixel it covers.
+const float OM_MOON_R = 0.004530, OM_SUN_R = 0.004653;                     // their radii, radians
+vec4 om_moonDisk(vec3 rd, bool textured) {
+  if (moon > 1.5) return vec4(0.0);
+  float R = OM_MOON_R * moonSize, cd = dot(rd, gMoon);
+  float fade = (1.0 - gDay * 0.85) * (1.0 - gOver * 0.9);
+  vec3 halo = vec3(0.5, 0.6, 0.8) * 0.05 * (0.2 + 0.8 * gPhase) * exp((cd - 1.0) * 900.0 / moonSize) * fade;
+  if (cd < cos(R * 1.05)) return vec4(halo, 0.0);
+  vec3 ny = normalize(om_pole() - gMoon * dot(om_pole(), gMoon)), nx = cross(gMoon, ny);
+  vec2 p = vec2(dot(rd, nx), dot(rd, ny)) / R;                            // on its face, in its radii
+  float r = length(p), px = 1.0 / (gFocal * iResolution.y * R);          // (a pixel, in its radii)
+  float cover = smoothstep(1.0 + px, 1.0 - px, r);
+  if (cover <= 0.0) return vec4(halo, 0.0);
+  float z = sqrt(max(1.0 - r * r, 0.0));
+  vec3 n = nx * p.x + ny * p.y - gMoon * z;                               // its surface, facing us
+  vec3 toSun = moon > 0.5 ? -gMoon : gSun;
+  float mu0 = dot(n, toSun), lit = mu0 > 0.0 ? 2.0 * mu0 / (mu0 + max(z, 0.05)) : 0.0;
+  vec3 albedo = vec3(0.62, 0.6, 0.57);
+  if (textured) {
+    vec2 uv = vec2(atan(p.x, z) / (2.0 * PI) + 0.5, asin(clamp(p.y, -1.0, 1.0)) / PI + 0.5);
+    albedo = pow(textureLod(iChannel4, uv, 0.0).rgb, vec3(2.2)) * 1.6;
+  }
+  vec3 c = albedo * (lit * 1.5 * vec3(1.0, 0.98, 0.94) + 0.03 * (1.0 - gPhase));    // lit, and earthshine
+  float up = smoothstep(0.0, 0.22, gMoon.y);                              // (low, through more air: dimmer, and orange)
+  c *= mix(vec3(0.95, 0.55, 0.3), vec3(1.0), up) * (0.5 + 0.5 * up);
+  return vec4(c * fade + halo, cover);                                    // (the glow is in the air, in front of it too)
 }
-// The stars: one in so many cells of a grid of directions, each its own brightness and
-// warmth, twinkling slowly; the Milky Way's faint band behind them
-vec3 om_stars(vec3 rd) {
-  float vis = stars * smoothstep(-0.02, -0.2, gSun.y) * (1.0 - gOver) * smoothstep(0.0, 0.12, rd.y);   // out once the sun is well down
+// The Milky Way: a soft band along the real galactic plane (its pole and center turned with
+// the stars), brightest toward the center, its clouds of light and dark lanes fixed to the sky
+vec3 om_milkyWay(vec3 rd) {
+  float vis = stars * smoothstep(-0.02, -0.2, gSun.y) * (1.0 - gOver) * smoothstep(0.0, 0.12, rd.y);
   if (vis < 0.01) return vec3(0.0);
-  vec3 p = rd * 380.0, id = floor(p);
-  ivec3 ic = ivec3(id) + 1024;                                               // (an integer hash: cells side by side are unrelated)
-  uint k = lw_uhash(uint(ic.x) * 73856093u ^ uint(ic.y) * 19349663u ^ uint(ic.z) * 83492791u);
-  float h = float(k >> 8) / 16777216.0;
-  vec3 c = vec3(0.0);
-  if (h > 0.986) {
-    vec3 at = normalize(id + 0.5 + (vec3(float(k & 255u), float((k >> 3) & 255u), float((k >> 5) & 255u)) / 255.0 - 0.5) * 0.5);
-    float d = length(rd - at) * 380.0;
-    float b = (h - 0.986) / 0.014;
-    float tw = 0.75 + 0.25 * sin(iTime * (0.7 + 2.0 * fract(h * 91.0)) + h * 50.0);
-    vec3 warmth = mix(vec3(1.0, 0.78, 0.6), vec3(0.72, 0.82, 1.0), fract(h * 37.0));
-    c = warmth * exp(-d * d * 7.0) * (0.06 + 0.5 * b + 6.0 * b * b * b * b) * tw;   // most faint, a few bright
-  }
-  // the Milky Way: a soft band across the sky, its clouds of light and its dark lanes
-  vec3 ax = normalize(vec3(0.35, 0.55, 0.76));
-  float band = exp(-pow(dot(rd, ax), 2.0) * 22.0);
-  if (band > 0.01) {
-    vec2 u = vec2(dot(rd, normalize(cross(ax, vec3(0.0, 1.0, 0.0)))), dot(rd, vec3(0.0, 1.0, 0.0))) * 7.0;
-    float n = om_fbm(u, 4), lanes = smoothstep(0.35, 0.75, om_fbm(u * 2.1 + 5.0, 3));
-    c += vec3(0.55, 0.6, 0.8) * band * n * n * (1.0 - 0.6 * lanes) * 0.05;
-  }
-  return c * vis * clamp(1.0 - 2.5 * lw_luma(gMoonCol), 0.35, 1.0);           // a bright moon washes the faint ones out
+  float lst = om_lst(om_jday(om_skyHour()));
+  vec3 gp = om_eqToWorld(vec3(-0.8676, -0.1981, 0.4560), lst);           // galactic north pole (J2000: 192.86, +27.13)
+  vec3 gc = om_eqToWorld(vec3(-0.0549, -0.8734, -0.4838), lst);          // the galactic center (266.41, -28.94)
+  float b = dot(rd, gp), band = exp(-b * b * 22.0);
+  if (band < 0.01) return vec3(0.0);
+  float l = atan(dot(rd, cross(gp, gc)), dot(rd, gc));
+  vec2 u = vec2(l * 3.2, b * 9.0);
+  float n = om_fbm(u, 4), lanes = smoothstep(0.35, 0.75, om_fbm(u * 2.1 + 5.0, 3));
+  float core = 0.45 + 0.55 * pow(0.5 + 0.5 * cos(l), 2.0);
+  return vec3(0.55, 0.6, 0.8) * band * n * n * (1.0 - 0.6 * lanes) * 0.06 * core * vis
+         * clamp(1.0 - 2.5 * lw_luma(gMoonCol), 0.35, 1.0);                // a bright moon washes it out
 }
 // the clouds along a ray, from their buffer: one read
 vec4 om_clouds(vec3 rd) {
@@ -753,16 +837,16 @@ vec3 om_heavens(vec3 rd, bool crisp, bool lights) {
   if (!lights) return c;
   c += gSunCol * (exp((sd - 1.0) * 380.0) * 0.25 + exp((sd - 1.0) * 4000.0) * 0.6);   // and close
   if (crisp && sky < 1.5) {
-    float r = sqrt(max(2.0 - 2.0 * sd, 0.0)) / 0.0048;                     // from the sun's center, in its radii
+    float r = sqrt(max(2.0 - 2.0 * sd, 0.0)) / (OM_SUN_R * moonSize);      // from the sun's center, in its radii
     c += gSunCol * smoothstep(1.0, 0.85, r) * (0.55 + 0.45 * sqrt(max(1.0 - r * r, 0.0))) * 14.0 * (1.0 - gOver);
-    c += om_stars(rd);
+    c += om_milkyWay(rd);
   }
-  return c + om_moonDisk(rd);
+  return c;
 }
 // ... and with them. Alpha: how open it is.
 vec4 om_skyFull(vec3 rd, bool crisp) {
   vec4 cl = om_clouds(rd);
-  return vec4(mix(om_heavens(rd, crisp, true), cl.rgb, cl.a), 1.0 - cl.a * 0.85);
+  return vec4(mix(om_heavens(rd, crisp, true) + om_moonDisk(rd, false).rgb, cl.rgb, cl.a), 1.0 - cl.a * 0.85);
 }
 
 // ---------- the world around: a small picture of every direction (env.frag) ----------
@@ -858,7 +942,7 @@ vec4 om_buoys(vec3 ro, vec3 rd) {
 // so its squares stay in range); the last pass is bound by its texture reads, and this costs
 // less than looking each channel up in a baked curve.
 vec3 om_tone(vec3 c) {
-  mediump vec3 x = clamp(c * (exposure * mix(1.7, 1.0, gDay)) - 0.004, 0.0, 64.0);
+  mediump vec3 x = clamp(c * (exposure * mix(1.7, 1.0, gDay)) - 0.004, 0.0, 16.0);   // (the curve is 0.988 there; in half floats, more overflowed: the sun's disc came out cyan)
   mediump vec3 y = (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
   return clamp((y - 0.5) * contrast + 0.5, 0.0, 1.0);
 }
@@ -933,8 +1017,9 @@ vec3 om_shadeMark(vec3 o, vec3 nl, vec3 rd, bool full, vec2 suv) {
   } else if (material < 1.5) {                                                // chrome: the world in it, tinted
     c = env * mix(base, vec3(1.0), 0.25 + 0.75 * F) + spec * 1.5 + light * edge * 0.3;
     c *= 1.0 - line * 0.5;
-  } else if (material < 2.5) {                                                // neon: dark glass, lit tubes along its edges and lines
-    c = base * 0.02 * (gAmb + max(dot(n, gSun), 0.0) * gSunCol) + env * F * 0.35 + spec * 0.5 + light * (0.12 + 4.0 * edge + 3.0 * line);
+  } else if (material < 2.5) {                                                // neon: it glows, all of it, brightest along its edges and lines
+    float gn = glowNow * 1.3 / (1.0 + glowNow);                               // (easing off: at 3 it glows, never a blur)
+    c = base * gn * (2.6 + 1.2 * abs(nl.z) + 7.0 * edge + 4.0 * line) + env * F * 0.25 + spec * 0.4;
   } else if (material < 3.5) {                                                // solid: lit like painted metal
     float diff = max(dot(n, gSun), 0.0), dm = max(dot(n, gMoon), 0.0);
     c = base * (gAmb * 0.8 + diff * gSunCol * 0.7 + dm * gMoonCol * 2.0) + env * F * 0.5 + spec * 0.6 + light * edge * 0.3;
@@ -1072,6 +1157,21 @@ vec3 om_haze(vec3 rd) {
   return mix(gHor * 0.94 + gZen * 0.06, gGrey, k) + (gGlowSky * 0.89 + gSunCol * 0.02) * (1.0 - k) * s2 * s2;
 }
 
+// The glitter of a light at L (its radius R) on the sea: wherever the water's facets finer
+// than a pixel (their slopes spread by s) turn the reflected ray r onto it. Up and down, a facet
+// tilted by a turns the ray by 2a; across, by 2a times the ray's height, so a low light's path
+// is a narrow column and a high one's wider, reaching from under it toward the horizon as far
+// as the slopes allow. Spread wider, it is fainter.
+float om_glitter(vec3 r, vec3 L, float R, float s) {
+  if (dot(r, L) < 0.8) return 0.0;                                         // (a light behind you)
+  vec2 w = 2.0 * s * vec2(max(r.y, 0.02), 1.0);
+  w = sqrt(w * w + R * R * 0.06);                                         // (its image the water mirrors: the sky's buffer has it)
+  float dx = dot(r - L, gRt) / w.x;
+  if (abs(dx) >= 2.0) return 0.0;
+  float dy = (r.y - L.y) / w.y;
+  return om_bump(dx * dx + dy * dy) * clamp(0.07 / s, 0.4, 3.0);
+}
+
 // The sea at distance t along rd: its waves (the swell, the small waves and finer ones, from
 // the waves' tile: reads, no wave math), what it mirrors where each wave-bent ray lands (the
 // sky's buffer holds what flat water mirrors below the horizon, the mirror pass the mark), the
@@ -1116,23 +1216,19 @@ vec3 om_sea(vec2 uv0, vec3 rd, float t, bool rainHere) {
   // off where the waves are finer than a pixel, their faint sum: a column of light toward you
   // (it spreads up and down, not across). Only worked out near that column (most of the sea
   // is not), the width across first.
-  float rough = clamp(lod * 0.2, 0.0, 1.0);
-  float wx = mix(222.0, 62.0, rough), wy = mix(91.0, 2.6, rough);          // 1 / its width across (about the same far off), and up and down
+  // The glints follow the waves' faces, steeper than the mirror's (the ripples on them are),
+  // and the slopes finer than a pixel spread each (about as steep near and far, so the path
+  // runs on; far off, a little more: the waves themselves)
+  float ws = waves * (0.5 + 0.5 * min(gWind, 1.5));
+  float s = length(vec2(0.012 + 0.08 * ws, 0.25 * ws * clamp(lod * 0.2, 0.0, 1.0)));
+  vec2 gg = g * 3.0;
+  vec3 rg = reflect(rd, vec3(-gg.x, 1.0, -gg.y) * (1.0 - 0.5 * dot(gg, gg)));
+  rg.y = abs(rg.y);
   if (gSunCol.r > 0.01) {
-    float dx = dot(r - gSun, gRt) * wx;
-    if (abs(dx) < 2.0) {
-      float dy = (r.y - gSun.y) * wy;
-      c += gSunCol * om_bump(dx * dx + dy * dy) * (0.3 + F) * mix(3.0, 0.6, rough);
-    }
+    c += om_glitter(rg, gSun, OM_SUN_R * moonSize, s) * gSunCol * (0.3 + F);
     c += gSunCol * vec3(0.02, 0.07, 0.07) * (clamp(dot(g, gSun.xz) * 8.0, 0.0, 1.0) * gDay);   // light through the crests
   }
-  if (gMoonCol.b > 0.002) {
-    float dx = dot(r - gMoon, gRt) * wx;
-    if (abs(dx) < 2.0) {
-      float dy = (r.y - gMoon.y) * wy;
-      c += gMoonCol * om_bump(dx * dx + dy * dy) * (0.3 + F) * mix(3.0, 0.6, rough) * 2.5;
-    }
-  }
+  if (gMoonCol.b > 0.002) c += om_glitter(rg, gMoon, OM_MOON_R * moonSize, s) * gMoonCol * (0.3 + F) * 2.5;
   if (workspaceLights > 0.5 && abs(p.z - 2.3) < 1.4 && abs(p.x) < 2.6) {   // the lights' reflections: streaks toward you
     for (int i = 0; i < 10; i++) {
       float l = om_buoyLit(i);

@@ -186,6 +186,10 @@ static void run_partial(bool partial, const char *transition, const char *glitch
 }
 
 int main(void) {
+  /* one place and moment for every run: omarchy's sun, moon and stars are the real ones, and its
+   * time is live (a run started around a minute's turn would otherwise see two skies) */
+  setenv("KINETIC_PLACE", "40,0,1", 1);
+  setenv("KINETIC_DATE", "2027-11-17T22:20", 1);
   if (!lw_offscreen_init()) return 1;
   char out[128];
   char *lens[] = {"lens", "offscreen", "12", "2.5", "0.2", "8,6,300,30,15;20,250,120,36,18", "bevel=10,spec=0.3"};
