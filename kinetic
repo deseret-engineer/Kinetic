@@ -4,7 +4,9 @@
 #   kinetic module install <link|folder>  add a module (with what it needs)
 set -euo pipefail
 KINETIC_HOME=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
-export KINETIC_HOME
+# Kinetic runs from its Omarchy plugin's folder, which the shell reloads on every change
+# in it: Python writes no bytecode there.
+export KINETIC_HOME PYTHONDONTWRITEBYTECODE=1
 # shellcheck source=lib/kinetic.sh
 source "$KINETIC_HOME/lib/kinetic.sh"
 export KINETIC_MODULES_USER
@@ -28,6 +30,8 @@ usage() {
   cat <<USAGE
 
 Suite:
+  setup [status]    Build and install what Kinetic runs outside its plugin (the engine,
+                    the Hyprland plugin, the pill bar, the menu): once, then after updates
   app [module]      Open the Kinetic app on one of its pages
   panel [tab]       The bar widget: wallpaper or library (other tabs open the app)
   status            Everything at a glance, as JSON
@@ -37,6 +41,7 @@ Suite:
   settings ...      The app's own settings (the update branch and checks): kinetic settings help
   modules [--json]  Every module, whether it is on, its version, what it needs
   module ...        Add and remove modules: kinetic module help
+  uninstall [--purge]  Remove Kinetic (as omarchy plugin remove $KINETIC_PLUGIN_ID does)
   version
 
 Every module answers: kinetic <module> enable | disable | active | help
@@ -48,17 +53,17 @@ app() {
   [[ $page == looks ]] && page=presets # the page's name before 0.1.0
   [[ $page =~ ^[a-z][a-z0-9-]*$ ]] || die "app: no page named '$page'"
   omarchy-shell kinetic.app open "$page" >/dev/null 2>&1 \
-    || die "the Kinetic app needs the Omarchy shell running with kinetic.app enabled (./install.sh adds it)"
+    || die "the Kinetic app needs the Omarchy shell running with the Kinetic plugin on (omarchy plugin enable $KINETIC_PLUGIN_ID)"
 }
 
 panel() {
   local tab="${1:-}"
   if [[ -n $tab ]]; then
-    omarchy-shell -q shell summon kinetic >/dev/null 2>&1 || true
+    omarchy-shell -q shell summon "$KINETIC_PLUGIN_ID" >/dev/null 2>&1 || true
     sleep 0.15
     omarchy-shell -q kinetic.data showTab "$tab" >/dev/null 2>&1 || true
   else
-    omarchy-shell -q shell toggle kinetic >/dev/null 2>&1 || true
+    omarchy-shell -q shell toggle "$KINETIC_PLUGIN_ID" >/dev/null 2>&1 || true
   fi
 }
 
@@ -114,6 +119,8 @@ case "$cmd" in
   reload) reload ;;
   # exec: an update replaces this very file, which bash would otherwise go on reading
   update) rm -f "$KINETIC_FACTS"; exec python3 "$KINETIC_HOME/lib/update.py" "$@" ;;
+  setup) rm -f "$KINETIC_FACTS"; [[ ${KINETIC_YES:-} == 1 ]] && set -- "$@" --yes; exec "$KINETIC_HOME/lib/setup.sh" "$@" ;;
+  uninstall) rm -f "$KINETIC_FACTS"; [[ ${KINETIC_YES:-} == 1 ]] && set -- "$@" --yes; exec "$KINETIC_HOME/lib/uninstall.sh" "$@" ;;
   settings) rm -f "$KINETIC_FACTS"; exec python3 "$KINETIC_HOME/lib/settings.py" "$@" ;;
   *)
     module_dir "$cmd" >/dev/null || { usage >&2; exit 2; }

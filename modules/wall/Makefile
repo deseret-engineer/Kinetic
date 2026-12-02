@@ -40,7 +40,7 @@ ENGINE_CFLAGS := -std=gnu11 -Wall -Wextra -Wno-unused-parameter -Wno-missing-fie
                  -I$(BUILD)/protocols $(PKG_CFLAGS) -MMD -MP
 ENGINE_LIBS   := $(PKG_LIBS) -lm
 
-SRC := main util toml image gfx wallpaper engine wayland ipc offscreen overlay lens plugin motion \
+SRC := main util toml image gfx builder logo wallpaper engine wayland ipc offscreen overlay lens plugin motion mod_weather \
        mod_theme mod_hyprland mod_power mod_shell json layers
 ifeq ($(AUDIO),1)
 SRC     += mod_audio

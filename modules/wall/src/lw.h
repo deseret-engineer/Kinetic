@@ -4,13 +4,16 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <GLES3/gl3.h>
 #include <EGL/egl.h>
 
-#define LW_MAX_BUFFERS 8
+#define LW_MAX_BUFFERS 16
+#define LW_FRAME_VEC4S 64 /* a uniforms buffer's pixels at most (lw_Frame) */
+#define LW_IMAGE_MAX 16384 /* images wider or taller than this are refused: no GPU takes them, and a tiny file can claim gigabytes */
 #define LW_MAX_PASSES (LW_MAX_BUFFERS + 1)
-#define LW_MAX_CHANNELS 8
-#define LW_MAX_PARAMS 40
+#define LW_MAX_CHANNELS 12 /* iChannel0..11; with the source, noise and scratch units, 15 of the 16 units GLES 3 promises */
+#define LW_MAX_PARAMS 96 /* a wallpaper's settings, the engine's own included */
 #define LW_MAX_PRESETS 16
 #define LW_MAX_OPTIONS 12
 #define LW_PATH 512
@@ -34,6 +37,14 @@ bool lw_parse_hex(const char *s, float rgb[3]);
 void lw_spawn(char *const argv[]); /* fire and forget */
 /* Runs argv without waiting (bounded by a timeout); cb gets its exit status (124: timed
  * out, 127: not found) and its output, stdout and stderr together, trimmed. */
+/* The GPU time this process has used and the cycles it took, from its DRM file's fdinfo
+ * (drm-engine-*, drm-cycles-*, drm-maxfreq-*). cycles / busy time is the clock the GPU's
+ * frequency scaling chose; cycles / maxfreq the time the same work takes at full clock.
+ * false where the driver tells neither (cycles and maxfreq are 0 where it tells only the time). */
+struct lw_gpu_counters {
+  double busy_ns, cycles, maxfreq;
+};
+bool lw_gpu_counters(struct lw_gpu_counters *c);
 typedef void (*lw_run_cb)(void *data, int status, const char *output);
 void lw_run(char *const argv[], double timeout, lw_run_cb cb, void *data);
 int lw_run_wait(char *const argv[], double timeout, char *out, size_t len); /* the same, waiting (shutdown only) */
@@ -104,8 +115,30 @@ GLuint lw_gl_texture_file(const char *path, int *w, int *h, bool repeat, int max
 void lw_gl_dim(float amount); /* darken the bound framebuffer */
 void lw_gl_blit(GLuint tex, float alpha, bool flip_y, bool cover, float tex_aspect, float dst_aspect); /* draws to bound fbo */
 bool lw_gl_has_ext(const char *name);
+
+/* ---------- logo.c: a logo as blocks (the @logo channel) ---------- */
+#define LW_LOGO_W 64
+#define LW_LOGO_H 32
+#define LW_LOGO_BOXES 96
+#define LW_LOGO_BLOCKS 512
+/* kind: a built-in shape's name, "text" or "image" (else Omarchy's mark); false (and why) when
+ * the text or the image could not be drawn: Omarchy's mark then */
+bool lw_logo_build(const char *kind, const char *text, const char *image, uint8_t *rgba, char *why, size_t whylen);
+const uint8_t *lw_glyph5x7(char c); /* overlay.c: 7 rows of 5 bits, the leftmost the highest; NULL if it has none */
+
+/* ---------- builder.c: programs built on a thread of their own ---------- */
+typedef void (*lw_build_done)(void *owner, int n, GLuint *prog, const char *const *err, double took);
+bool lw_builder_start(void *display, void *config, void *share); /* the drawing context current */
+void lw_builder_stop(void);
+bool lw_builder_on(void);
+bool lw_builder_submit(void *owner, int n, char **vs, char **fs, lw_build_done done);
+void lw_builder_forget(void *owner);
+bool lw_builder_trim(void);
+void lw_builder_discard(const GLuint *prog, int n);
 extern const char *lw_vs_fullscreen;
 void lw_overlay_draw(const char *text, const char *corner, int fb_w, int fb_h);
+unsigned lw_lens_serial(void);
+void lw_overlay_box(const char *text, const char *corner, int fb_w, int fb_h, int box[4]); /* x, y, w, h: GL pixels */
 int lw_engine_stats(char *out, size_t len);
 int lw_ipc_query(const char *cmd, char *buf, size_t len);
 
@@ -140,6 +173,17 @@ struct lw_sys {
   bool bg_stale;
 
   double focus_time; /* monotonic time of the last active-window change */
+
+  /* live weather (mod_weather): cloud cover, rain, thunder (0..1), 1 while the reading is
+   * fresh; `weather` eases toward `weather_to`, the latest reading */
+  float weather[8], weather_to[8]; /* [4..7]: sunrise, sunset (local hours), wind 0..1, temperature (°C) */
+  bool weather_easing;             /* weather is still moving toward weather_to: keep drawing (like a theme fade) */
+  /* the sun where you are today (mod_weather.c, no network): sunrise and sunset (local clock
+   * hours, sunset past 24 where the day runs over midnight), and the sine of its height at
+   * noon and at midnight; the place it was worked out for, and where that came from */
+  float sun[4];
+  double sun_lat, sun_lon;
+  const char *sun_from;
 };
 
 /* Per-view frame inputs. */
@@ -150,10 +194,23 @@ struct lw_view {
   float pointer[4];   /* smoothed x, y in 0..1, presence 0..1, seconds since click */
   float workspace[4]; /* smoothed index, seconds since switch, index, window count */
   float parallax[2];  /* how far the view has panned, in screens (motion.c) */
+  float moved;        /* seconds since the pointer last moved over the output (1e4: not lately) */
+  float fps;          /* the rate it is drawn at (0: on demand) */
+  /* partial redraws: what the target still holds (the swap chain's buffer age: 1 the last
+   * frame, 2 the one before; 0 unknown: draw it all), anything that must be drawn this frame
+   * whatever changed (x, y, w, h, GL pixels; w 0: none), and whether all of it must */
+  int age;
+  int extra[2][4];
+  /* drawn over the picture (the bar's glass: x, y, w, h, w 0 none): drawn again, with the
+   * picture under it, only when what is under it changed since the frame the target holds
+   * (lw_wallpaper_cover_drawn) */
+  int cover[4];
+  bool full;
 };
 
 /* ---------- wallpapers ---------- */
-enum { LW_P_FLOAT, LW_P_INT, LW_P_BOOL, LW_P_CHOICE, LW_P_BITS, LW_P_COLOR };
+enum { LW_P_FLOAT, LW_P_INT, LW_P_BOOL, LW_P_CHOICE, LW_P_BITS, LW_P_COLOR, LW_P_TEXT };
+#define LW_TEXT_MAX 128 /* a text setting's longest value, and its end */
 struct lw_param {
   char name[32], label[64], desc[160];
   int type;
@@ -161,7 +218,11 @@ struct lw_param {
   float min, max, step;
   int nopt, bits;
   bool restart; /* changing it restarts the wallpaper's simulation (seeds, rule sets) */
-  char options[LW_MAX_OPTIONS][32];
+  char options[LW_MAX_OPTIONS][32]; /* a choice's options; a bits mask's chip labels */
+  char text[2][LW_TEXT_MAX];         /* a text setting's value and default (never in the shaders) */
+  char file[16];                     /* a text setting that names a file: what kind ("image"), for a picker */
+  char group[32]; /* the heading it is listed under (a setting without one takes the one before's) */
+  char when[96];  /* shown only when this holds: "name=a|b", "name!=a", "name" (on), "!name" (off) */
 };
 
 struct lw_preset {
@@ -177,12 +238,18 @@ struct lw_wallpaper_info {
   float fps;   /* 0 = static: redraw only when an input changes */
   float scale; /* preferred render scale */
   float def_fps, def_scale; /* what the manifest asked for, before user overrides */
+  /* fps_active: the rate while something moves (a pass is running after its event: a switch,
+   * the pointer, a click, a beat, a theme change); 0, or not above fps: no faster */
+  float fps_active, def_fps_active;
   int npresets;
   struct lw_preset presets[LW_MAX_PRESETS];
   float preview_time;
   float preview_warmup; /* seconds of simulation before a preview is captured */
   bool audio, pointer, adaptive, background;
   bool fill, fill_reverse; /* [fill]: the engine watches how full the screen gets */
+  char weather[4][32]; /* `weather = [...]`: choice parameters whose "live" option follows the weather */
+  int nweather;
+  bool sun; /* `sun = true`: it follows the sun (uSun), so the engine finds out where you are */
   float parallax; /* how much the image pass pans with workspace parallax: 0 = not at all (centered scenes, simulations) */
   int nparams;
   struct lw_param params[LW_MAX_PARAMS];
@@ -212,10 +279,21 @@ void lw_wallpaper_render(struct lw_wallpaper *wp, GLuint target_fbo, int w, int 
                          const struct lw_view *view, struct lw_sys *sys);
 bool lw_wallpaper_set_param(struct lw_wallpaper *wp, const char *name, const char *value);
 float lw_wallpaper_sound(struct lw_wallpaper *wp);      /* effective sound reaction amount, 0 = off */
+bool lw_wallpaper_wants_weather(struct lw_wallpaper *wp); /* a `weather` parameter is on "live" */
 bool lw_wallpaper_take_reset(struct lw_wallpaper *wp);
+bool lw_wallpaper_profile(struct lw_wallpaper *wp, bool on);   /* bench --passes: time each pass (false: no timer queries) */
+void lw_wallpaper_profile_report(struct lw_wallpaper *wp, FILE *out);
+bool lw_wallpaper_lively(struct lw_wallpaper *wp, const struct lw_view *v); /* a pass is running after its event */
+/* After a render: what changed this frame (for the compositor), and what was drawn (the union
+ * over the target's age): up to max boxes, x, y, w, h in GL pixels; how many (0: nothing),
+ * -1: all of it */
+int lw_wallpaper_damage(struct lw_wallpaper *wp, int r[][4], int max);
+int lw_wallpaper_redrawn(struct lw_wallpaper *wp, int r[][4], int max);
+bool lw_wallpaper_cover_drawn(struct lw_wallpaper *wp); /* this frame redrew where view->cover is: draw it */
 float lw_wallpaper_coverage(struct lw_wallpaper *wp);   /* 0..1 from the fill monitor, -1 without one */  /* the fill monitor wants a fresh start */
 void lw_wallpaper_restart(struct lw_wallpaper *wp);     /* reseed every buffer with a new epoch */
 void lw_param_format(const struct lw_param *p, const float v[3], char out[32]);
+void lw_text_clean(char *dst, const char *src); /* a text setting's value as kept */
 
 /* ---------- outputs ---------- */
 struct lw_output {
@@ -252,6 +330,10 @@ struct lw_output {
   bool paused;
   const char *pause_reason;
   float fps;      /* effective cap right now */
+  float fps_active; /* ... and while the wallpaper says something moves (0: no faster) */
+  float drawn_dim;  /* the dim its last frame was drawn with (a change: all of it again) */
+  char drawn_monitor[16]; /* the fps monitor's corner (or off) last drawn */
+  unsigned drawn_lens;    /* lw_lens_serial() last drawn: a change draws all of it */
   float adaptive; /* 0.35..1 factor applied on top of the configured scale */
   GLuint query;
   bool query_pending;
@@ -260,8 +342,9 @@ struct lw_output {
   uint64_t frames;
   /* measured over half-second windows, for the FPS monitor and `kinetic wall stats` */
   double st_t0, st_cpu0, st_max_dt;
-  int st_frames;
-  float m_fps, m_frame_ms, m_max_ms, m_cpu;
+  int st_frames, st_partial, st_full_why[4];
+  float m_fps, m_frame_ms, m_max_ms, m_cpu, m_partial; /* m_partial: share of frames drawn only where they changed */
+  int m_age, m_full_why[4];                            /* the buffer age last seen; why frames were drawn whole */
 
   int ws_id, ws_windows;
   int ws_prev; /* the workspace the running switch left */
@@ -279,7 +362,7 @@ struct lw_output {
   bool ptr_inside, ptr_down;
   float ptr_x, ptr_y; /* 0..1, y up */
   float ptr_sx, ptr_sy, ptr_presence;
-  double ptr_click;
+  double ptr_click, ptr_moved;
 
   /* what the guard (mod_shell.c) last saw over this output's layer, and did */
   bool guard_shell, guard_owe, guard_raised;
@@ -398,6 +481,7 @@ float lw_motion_parallax(void);
 float lw_motion_origin(int id); /* the first workspace of id's block of ten: where the pan starts */
 #define LW_MOTION_ARGS 16 /* words in a motion line, "motion" included */
 extern float lw_thumb_parallax[2]; /* thumbnail --parallax */
+extern float lw_thumb_switch;      /* thumbnail --since-switch (-1: none) */
 
 /* ---------- ipc ---------- */
 bool lw_ipc_init(void);
@@ -408,6 +492,7 @@ void lw_ipc_publish(void); /* lw_signal_path(): "on" while showing, for the bar 
 /* ---------- glass under the Kinetic bar (lens.c) ---------- */
 int lw_lens_command(int argc, char **argv, char *out, size_t len);
 void lw_lens_draw(struct lw_output *o); /* after the frame, into the bound default framebuffer */
+bool lw_lens_bounds(struct lw_output *o, int r[4]); /* where it draws (GL pixels); false: nowhere */
 bool lw_lens_active(const char *output);
 void lw_lens_draw_offscreen(GLuint fbo, int w, int h); /* the "offscreen" slot */
 /* The tint color chosen (glass_tint_color), in this theme; false when it is none: no tint at all. */
@@ -423,7 +508,7 @@ int lw_plugin_status(char *out, size_t len); /* what the plugin says, for descri
 /* ---------- offscreen tools ---------- */
 bool lw_offscreen_init(void);
 int lw_cmd_thumbnail(const char *id, const char *out, int w, int h, double t);
-int lw_cmd_bench(const char *id, int w, int h, double seconds, float scale);
+int lw_cmd_bench(const char *id, int w, int h, double seconds, float scale, float fps, bool passes, bool events);
 int lw_cmd_validate(const char *id);
 
 /* ---------- modules ---------- */
@@ -433,7 +518,11 @@ struct lw_module {
   void (*stop)(void);
   bool running;
 };
-extern struct lw_module lw_mod_theme, lw_mod_hyprland, lw_mod_power, lw_mod_shell, lw_mod_audio;
+extern struct lw_module lw_mod_theme, lw_mod_hyprland, lw_mod_power, lw_mod_shell, lw_mod_audio, lw_mod_weather;
+void lw_weather_set_active(bool on);        /* follow the weather while a showing wallpaper wants it */
+void lw_sun_set_wanted(bool on);            /* a showing wallpaper follows the sun: find the place, offline first */
+void lw_sun_tick(void);                     /* the place and the sun today (uSun); every render */
+void lw_weather_tick(double dt);            /* ease toward the latest reading; once per frame */
 void lw_theme_load(struct lw_theme *t);     /* read Omarchy's current colors.toml */
 void lw_audio_set_active(bool on);          /* start/stop PipeWire capture on demand */
 void lw_audio_update(struct lw_sys *sys);   /* refresh spectrum texture; call once per frame */

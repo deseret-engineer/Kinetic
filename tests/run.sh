@@ -28,6 +28,9 @@ python3 tests/pass_through_test.py
 tests/modules_test.sh
 tests/wallpapers_test.sh
 tests/update_test.sh
+tests/weather_test.sh
+python3 tests/when_test.py
+tests/plugin_test.sh
 python3 tests/versions_test.py
 for m in modules/*/; do python3 lib/modman.py validate "$m" >/dev/null || exit 1; done
 echo "every built-in module's manifest is valid"
@@ -115,6 +118,20 @@ for f in shell/kinetic/*.qml shell/kinetic/pages/*.qml shell/kinetic/components/
   /usr/lib/qt6/bin/qmlformat "$f" >/dev/null 2>&1 || { echo "QML does not parse: $f"; exit 1; }
 done
 echo "all QML parses"
+# The plugin's entry points compile in Omarchy's shell (a scratch Quickshell with the shell
+# linked in, which creates nothing): what Omarchy loads from manifest.json, before setup.
+if [[ -n ${WAYLAND_DISPLAY:-} ]] && command -v quickshell >/dev/null; then
+  PYTHONDONTWRITEBYTECODE=1 python3 - <<'PY' || exit 1
+import json, sys
+sys.path.insert(0, "modules/bar")
+import build
+for kind, f in json.load(open("manifest.json"))["entryPoints"].items():
+    err = build.compile_error(f)
+    if err:
+        sys.exit(f"the plugin's {kind} ({f}) does not compile: {err}")
+PY
+  echo "the plugin's entry points compile in Omarchy's shell"
+fi
 # kinetic-window-blur writes a Hyprland rule Hyprland accepts (run in a scratch state dir,
 # with stand-ins for the reload commands so the live Hyprland is left alone).
 if command -v Hyprland >/dev/null; then

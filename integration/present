@@ -1,0 +1,13 @@
+#!/bin/bash
+# kinetic-wall.service's ExecCondition (kept in ~/.local/share/kinetic/uninstall by
+# `kinetic setup`): the engine starts only while the Kinetic plugin is installed.
+# A plugin folder that is gone (removed while the shell was not running, or by hand)
+# leaves Kinetic's other parts behind: the uninstaller beside this cleans them up.
+data=${XDG_DATA_HOME:-$HOME/.local/share}/kinetic
+home=$(jq -r '.home // empty' "$data/install.json" 2>/dev/null)
+[[ -z $home || -f $home/manifest.json ]] && exit 0
+if [[ -x $data/uninstall/uninstall.sh ]]; then
+  systemd-run --user --quiet --collect --no-block --unit=kinetic-cleanup \
+    "$data/uninstall/uninstall.sh" --if-removed >/dev/null 2>&1 || true
+fi
+exit 1   # a condition that failed: the engine is skipped, not failed

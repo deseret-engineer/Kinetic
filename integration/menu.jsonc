@@ -1,4 +1,4 @@
-  // kinetic:begin (added by Kinetic's install.sh; uninstall.sh removes it)
+  // kinetic:begin (added by `kinetic setup`; removing Kinetic takes it out)
   "appearance.kinetic": {"icon":"󰸉","label":"Kinetic","aliases":["kinetic","pill"]},
   "appearance.kinetic.panel": {"icon":"󰒓","label":"Kinetic app","description":"Every module's settings in one window","action":"kinetic app"},
   "appearance.kinetic.wallpaper": {"icon":"󰸉","label":"Wallpaper","description":"Choose, skip, pause, its settings","aliases":["live wallpaper"]},

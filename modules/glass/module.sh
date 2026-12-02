@@ -88,10 +88,17 @@ headers_commit() {
   sed -n 's/.*GIT_COMMIT_HASH *"\(.*\)".*/\1/p' "${inc:-/usr/include}/hyprland/src/version.h" 2>/dev/null || true
 }
 
+# What the plugin is built from now: its source and build script.
+source_hash() {
+  local d="${KINETIC_MODULE_DIR:-$KINETIC_HOME/modules/glass}/plugin"
+  cat "$d/kinetic-glass.cpp" "$d/build.sh" | sha256sum | cut -d' ' -f1
+}
+
 # After an update, however it came (Omarchy's post-update hook, or the app at the shell's
-# start for pacman and AUR helpers): rebuild only a plugin you have, and only when the
-# installed Hyprland is not the one it was built for. Hyprland refuses a plugin built for
-# another version, so without this window glass and the light are gone after the next login.
+# start for pacman and AUR helpers, or Kinetic's own update): rebuild only a plugin you
+# have, and only when the installed Hyprland is not the one it was built for (Hyprland
+# refuses a plugin built for another version, so without this window glass and the light
+# are gone after the next login), or when Kinetic brought a new plugin.
 plugin_sync() {
   [[ -f $PLUGIN_SO ]] || return 0
   # One at a time (the app's check and Omarchy's post-update hook can meet), the lock
@@ -101,7 +108,11 @@ plugin_sync() {
   (
     flock 9
     want=$(headers_commit)
-    [[ -n $want && $want != "$(cat "$PLUGIN_SO.hyprland" 2>/dev/null)" ]] || exit 0
+    [[ -n $want ]] || exit 0 # no headers to build with: the plugin there stays (a build would only fail)
+    if [[ $want == "$(cat "$PLUGIN_SO.hyprland" 2>/dev/null)" ]] \
+       && [[ $(source_hash) == "$(cat "$PLUGIN_SO.source" 2>/dev/null)" ]]; then
+      exit 0
+    fi
     if ! out=$(plugin_build 2>&1); then
       if [[ " $* " == *" --notify "* ]]; then
         notify-send -u critical -a Kinetic "Kinetic glass" "Could not rebuild Kinetic's Hyprland plugin for this Hyprland: window glass and the light are off. Details: kinetic glass plugin build" 2>/dev/null || true

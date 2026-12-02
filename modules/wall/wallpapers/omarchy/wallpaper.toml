@@ -1,0 +1,971 @@
+name = "Omarchy"
+author = "Kinetic"
+description = "Omarchy's mark in 3D over a sea that mirrors it, under a sky that follows the hour, the weather and the moon. On a switch it glitches, fizzes into particles, breaks into blocks, turns or dives. Its mark can be a shape, your text or your own image"
+fps = 240            # steady at the engine's frame rate cap (60 unless raised; up to a 240 Hz
+                     # screen's): drawn only where it changes, a few percent of a laptop GPU
+scale = 1.0
+pointer = true
+adaptive = true
+audio = "optional"   # its spectrum only while React to sound listens
+specialize = true    # its choices and switches are compiled in: the shaders carry only the paths in use
+every_fps = 30       # the passes drawn every few frames keep their pace in seconds at 60 fps
+sun = true           # it follows the sun where you are (uSun)
+preview_time = 9
+preview_warmup = 0.05
+common = "common.glsl"
+# choice parameters whose "live" option follows the weather: while one is on, the engine
+# gets the weather every 20 minutes (kinetic-wall-weather)
+weather = ["cloudMode", "rainMode", "live"]
+
+# ---------- live ----------
+# Ungrouped: always in view, above the groups
+[param.live]
+type = "choice"
+label = "Everything live"
+description = "The time, the sun and the moon, clouds, rain or snow and the wind follow the real world where you are (Open-Meteo, every 20 minutes)"
+options = ["off", "live"]
+default = "off"
+
+# ---------- the mark ----------
+[param.material]
+group = "Mark"
+type = "choice"
+label = "Made of"
+options = ["glass", "chrome", "neon", "solid", "hologram"]
+default = "glass"
+
+[param.colors]
+type = "choice"
+label = "Color"
+description = "Your theme's accent, its colors across the mark, Omarchy's green, or your own"
+options = ["accent", "theme", "omarchy", "custom"]
+default = "accent"
+
+[param.tint]
+type = "color"
+label = "Custom color"
+default = "#9ece6a"
+when = "colors=custom"
+
+[param.glow]
+label = "Glow"
+description = "Light from within, along its edges (all over for neon and holograms)"
+min = 0
+max = 3
+step = 0.05
+default = 0.3
+
+[param.dispersion]
+label = "Rainbow edges"
+description = "The glass bends blue a little more than red"
+min = 0
+max = 1
+step = 0.05
+default = 0.5
+when = "material=glass"
+
+[param.bevel]
+label = "Rounded edges"
+min = 0
+max = 1
+step = 0.05
+default = 0.45
+
+[param.blockLines]
+label = "Block lines"
+description = "The 15 x 15 grid the mark is drawn on, cut into its faces"
+min = 0
+max = 1
+step = 0.05
+default = 0.0
+
+[param.logo]
+type = "choice"
+label = "Logo"
+description = "What floats over the sea: Omarchy's mark, a shape, your text, or your own image (its shape in blocks)"
+options = ["omarchy", "ring", "heart", "star", "diamond", "bolt", "text", "image"]
+default = "omarchy"
+
+[param.logoText]
+type = "text"
+label = "Text"
+description = "A few letters or digits, built out of blocks (up to 24, on up to three lines)"
+default = "OM"
+when = "logo=text"
+
+[param.logoImage]
+type = "text"
+file = "image"
+label = "Image"
+description = "A PNG, JPEG or WebP: what stands out in it (its opaque part, or what differs from its edges) becomes the blocks"
+default = ""
+when = "logo=image"
+
+[param.logoSize]
+label = "Size"
+min = 0.5
+max = 1.6
+step = 0.05
+default = 1.0
+
+[param.thickness]
+label = "Thickness"
+description = "In blocks"
+min = 0.5
+max = 8
+step = 0.25
+default = 3.0
+
+[param.altitude]
+label = "Height above the sea"
+min = 0.05
+max = 2.5
+step = 0.05
+default = 0.4
+
+[param.sway]
+label = "Sway"
+description = "How much it bobs and rocks on the air"
+min = 0
+max = 1.5
+step = 0.05
+default = 0.6
+
+# ---------- the sky ----------
+[param.sky]
+group = "Sky"
+type = "choice"
+label = "Sky"
+description = "Natural colors, your theme's, or your Omarchy background"
+options = ["natural", "theme", "background"]
+default = "natural"
+
+[param.timeMode]
+type = "choice"
+label = "Time of day"
+description = "Live: the sun rises, climbs and sets as it does where you are today. Set: an hour of an even day, up at 6 and down at 18"
+options = ["live", "set"]
+default = "live"
+when = "!live"
+
+[param.hour]
+label = "Hour"
+min = 0
+max = 24
+step = 0.25
+default = 17.75
+when = "!live&timeMode=set"
+
+[param.moon]
+type = "choice"
+label = "Moon"
+description = "In tonight's phase, always full, or none"
+options = ["phase", "full", "off"]
+default = "phase"
+
+[param.moonSize]
+label = "Moon size"
+min = 0.5
+max = 5
+step = 0.1
+default = 2.2
+when = "moon!=off"
+
+[param.stars]
+label = "Stars"
+min = 0
+max = 1
+step = 0.05
+default = 0.8
+
+[param.fog]
+label = "Haze"
+description = "How far you see over the sea"
+min = 0
+max = 1
+step = 0.05
+default = 0.3
+
+# ---------- the weather ----------
+[param.cloudMode]
+group = "Weather"
+type = "choice"
+label = "Clouds"
+description = "Live follows the weather at Omarchy's weather location"
+options = ["set", "live"]
+default = "set"
+when = "!live"
+
+[param.clouds]
+label = "Cloud cover"
+min = 0
+max = 1
+step = 0.05
+default = 0.35
+when = "!live&cloudMode=set"
+
+[param.volumetricClouds]
+type = "bool"
+label = "Volumetric clouds"
+description = "Clouds with depth, heaped and lit through by the sun or the moon, silver toward the light (drawn a little at a time: no frame costs more)"
+default = false
+
+[param.rainMode]
+type = "choice"
+label = "Rain"
+description = "Live follows the weather at Omarchy's weather location, storms and snow included"
+options = ["set", "live"]
+default = "set"
+when = "!live"
+
+[param.rain]
+label = "Rain"
+min = 0
+max = 1
+step = 0.05
+default = 0.0
+when = "!live&rainMode=set"
+
+[param.precip]
+type = "choice"
+label = "Falls as"
+description = "Auto: snow when it is below 1 °C there (live weather), rain otherwise"
+options = ["auto", "rain", "snow"]
+default = "auto"
+
+[param.rainOn]
+type = "choice"
+label = "Rain falls"
+description = "Over the sea, on a window in front of you, or both"
+options = ["sea", "window", "both"]
+default = "both"
+
+[param.mist]
+label = "Fogged window"
+min = 0
+max = 1
+step = 0.05
+default = 0.6
+when = "rainOn=window|both"
+
+[param.storm]
+type = "bool"
+label = "Lightning in heavy rain"
+default = true
+
+[param.wind]
+label = "Wind"
+min = 0
+max = 2
+step = 0.05
+default = 0.7
+when = "!live"
+
+# ---------- the sea ----------
+[param.waves]
+group = "Sea"
+label = "Waves"
+min = 0
+max = 2.5
+step = 0.05
+default = 1.0
+
+[param.clickRipples]
+type = "bool"
+label = "Clicks ring the water"
+default = true
+
+# ---------- motion ----------
+[param.transition]
+group = "Motion"
+type = "choice"
+label = "On a switch"
+description = "Fizzes into particles, breaks into its blocks, turns or flips round, dives into the sea, glitches, or one of these at random"
+options = ["particles", "cubes", "turn", "flip", "dive", "glitch", "random", "off"]
+default = "glitch"
+
+[param.transitionOn]
+type = "bits"
+label = "Set off by"
+bits = 4
+options = ["switch", "theme", "beat", "click"]
+default = 3
+when = "transition!=off"
+
+[param.transitionTime]
+label = "How long"
+description = "Seconds (particles take a little over half as long; a beat's is only a nudge)"
+min = 0.1
+max = 5
+step = 0.05
+default = 0.3
+when = "transition!=off"
+
+[param.transitionPace]
+type = "choice"
+label = "Pace"
+description = "How it goes out and back: smoothly, in a burst that settles back, or out, holding, and back"
+options = ["smooth", "snappy", "steady"]
+default = "smooth"
+when = "transition!=off"
+
+[param.transitionStrength]
+label = "Strength"
+description = "How far it comes apart, its pieces fly, it dives or it glitches"
+min = 0.25
+max = 2
+step = 0.05
+default = 1
+when = "transition=particles|cubes|dive|glitch|random"
+
+[param.transitionTurns]
+type = "int"
+label = "Turns"
+description = "How many times it goes round when it turns or flips"
+min = 1
+max = 3
+step = 1
+default = 1
+when = "transition=turn|flip|random"
+
+[param.transitionDirection]
+type = "choice"
+label = "Direction"
+description = "Which way it turns or flips: either way at random, or always the same"
+options = ["either", "forward", "backward"]
+default = "either"
+when = "transition=turn|flip|random"
+
+[param.glitchOn]
+type = "choice"
+label = "Glitch on"
+description = "Tear the whole picture, or only the logo (the sky and the sea hold still)"
+options = ["everything", "the logo"]
+default = "the logo"
+when = "transition=glitch|random"
+
+[param.particleCount]
+type = "int"
+label = "Particles"
+min = 8192
+max = 131072
+step = 8192
+default = 65536
+when = "transition=particles|random"
+
+[param.particleSize]
+label = "Particle size"
+min = 0.5
+max = 4
+step = 0.1
+default = 1.6
+when = "transition=particles|random"
+
+[param.pointerMode]
+type = "choice"
+label = "Pointer"
+description = "The mark turns to look at the pointer, or follows it over the sea"
+options = ["looks", "follows", "ignores"]
+default = "looks"
+
+# ---------- the camera ----------
+[param.orbit]
+group = "Camera"
+label = "Orbit with workspaces"
+description = "With Kinetic's motion on, the camera circles the mark as workspaces slide"
+min = 0
+max = 1
+step = 0.05
+default = 0.5
+
+[param.camHeight]
+label = "Height"
+min = 0.0
+max = 2.5
+step = 0.05
+default = 0.3
+
+[param.lens]
+label = "Lens"
+description = "Wide to long"
+min = 0.7
+max = 2.5
+step = 0.05
+default = 1.25
+
+# ---------- Omarchy ----------
+[param.workspaceLights]
+group = "Omarchy"
+type = "bool"
+label = "Workspace lights"
+description = "A small light on the sea for each workspace: yours glows, and a light runs along them as you switch"
+default = false
+
+[param.batteryFill]
+type = "bool"
+label = "Battery in the glass"
+description = "The glass holds a liquid up to your battery's charge; bubbles rise while it charges"
+default = false
+when = "material=glass"
+
+[param.focusGlint]
+type = "choice"
+label = "Glint on focus"
+description = "Light runs across the mark when the active window changes: never, now and then (about one change in five), or every time"
+options = ["off", "now and then", "every time"]
+default = "off"
+
+# ---------- sound ----------
+[param.soundMoves]
+group = "Sound"
+type = "bits"
+label = "Sound moves"
+description = "What the sound drives while React to sound listens: the glow, the waves, the blocks as an equalizer, the camera, lightning"
+bits = 5
+options = ["glow", "sea", "equalizer", "camera", "lightning"]
+default = 7
+
+# ---------- the look ----------
+[param.effect]
+group = "Look"
+type = "choice"
+label = "Look"
+description = "Through an old CRT, printed in halftone dots, dithered, in pixels, in ASCII, or off a worn VHS tape"
+options = ["clean", "crt", "dots", "dither", "pixel", "ascii", "vhs"]
+default = "clean"
+
+[param.effectMix]
+label = "Look strength"
+min = 0
+max = 1
+step = 0.05
+default = 1.0
+when = "effect!=clean"
+
+[param.cell]
+label = "Cell size"
+description = "In pixels: a dot's spacing, a pixel's size, a character's cell (half again as big); a dithered pixel is a quarter of it"
+min = 2
+max = 48
+step = 1
+default = 8
+when = "effect=dots|dither|pixel|ascii"
+
+[param.palette]
+type = "choice"
+label = "Colors"
+description = "The picture's own, your theme's 16, ink on paper, your theme's text on its background, or CMYK (dots)"
+options = ["original", "theme", "ink", "mono", "cmyk"]
+default = "original"
+when = "effect=dots|dither|pixel|ascii"
+
+[param.ink]
+type = "color"
+label = "Ink"
+default = "#1b1a1f"
+when = "palette=ink"
+
+[param.paper]
+type = "color"
+label = "Paper"
+default = "#f2ede1"
+when = "palette=ink|cmyk"
+
+[param.dotShape]
+type = "choice"
+label = "Dot shape"
+options = ["circle", "square", "diamond", "line", "cross", "ring"]
+default = "circle"
+when = "effect=dots"
+
+[param.dotGrid]
+type = "choice"
+label = "Dot grid"
+options = ["square", "hex"]
+default = "square"
+when = "effect=dots"
+
+[param.dotAngle]
+label = "Dot angle"
+min = 0
+max = 90
+step = 1
+default = 45
+when = "effect=dots"
+
+[param.dotContrast]
+label = "Contrast"
+min = 0.3
+max = 3
+step = 0.05
+default = 1.2
+when = "effect=dots|dither|ascii"
+
+[param.dotSoft]
+label = "Dot softness"
+min = 0
+max = 1
+step = 0.05
+default = 0.25
+when = "effect=dots"
+
+[param.dotMin]
+label = "Smallest dot"
+min = 0
+max = 0.6
+step = 0.02
+default = 0.0
+when = "effect=dots"
+
+[param.ditherPattern]
+type = "choice"
+label = "Pattern"
+options = ["bayer", "noise", "lines"]
+default = "bayer"
+when = "effect=dither"
+
+[param.levels]
+label = "Levels"
+description = "Shades of each color (dither)"
+min = 2
+max = 16
+step = 1
+default = 4
+when = "effect=dither"
+
+[param.crtCurve]
+label = "Curve"
+min = 0
+max = 1
+step = 0.05
+default = 0.3
+when = "effect=crt"
+
+[param.crtLines]
+label = "Scanline size"
+description = "In pixels"
+min = 2
+max = 12
+step = 1
+default = 3
+when = "effect=crt"
+
+[param.crtScan]
+label = "Scanlines"
+min = 0
+max = 1
+step = 0.05
+default = 0.6
+when = "effect=crt"
+
+[param.crtMask]
+type = "choice"
+label = "Phosphors"
+options = ["aperture", "shadow", "slot", "none"]
+default = "aperture"
+when = "effect=crt"
+
+[param.crtMaskStrength]
+label = "Phosphor strength"
+min = 0
+max = 1
+step = 0.05
+default = 0.5
+when = "effect=crt&crtMask!=none"
+
+[param.aberration]
+label = "Color fringes"
+min = 0
+max = 1
+step = 0.05
+default = 0.35
+when = "effect=crt|vhs"
+
+[param.vhsTracking]
+label = "Tracking"
+min = 0
+max = 1
+step = 0.05
+default = 0.4
+when = "effect=vhs"
+
+# ---------- the picture ----------
+[param.exposure]
+group = "Picture"
+label = "Brightness"
+min = 0.3
+max = 2.5
+step = 0.05
+default = 1.0
+
+[param.contrast]
+label = "Contrast"
+min = 0.5
+max = 1.6
+step = 0.05
+default = 1.05
+
+[param.saturation]
+label = "Saturation"
+description = "Less or more color than the scene has"
+min = -1
+max = 1
+step = 0.05
+default = 0.0
+
+[param.bloom]
+label = "Bloom"
+min = 0
+max = 2
+step = 0.05
+default = 0.6
+
+[param.godRays]
+label = "God rays"
+description = "The sun's light streaming past the clouds and the mark"
+min = 0
+max = 1.5
+step = 0.05
+default = 0.4
+
+[param.vignette]
+label = "Vignette"
+min = 0
+max = 1
+step = 0.05
+default = 0.3
+
+[param.grain]
+label = "Film grain"
+min = 0
+max = 1
+step = 0.05
+default = 0.08
+
+[param.quality]
+type = "choice"
+label = "Quality"
+description = "Detail in the clouds, the sea and the mark's edges"
+options = ["low", "medium", "high", "ultra"]
+default = "high"
+
+[preset."Golden hour"]
+timeMode = "set"
+hour = 17.75
+clouds = 0.35
+rain = 0.0
+material = "glass"
+
+[preset."Midnight neon"]
+timeMode = "set"
+hour = 0.5
+material = "neon"
+glow = 1.6
+clouds = 0.2
+rain = 0.0
+
+[preset.Storm]
+timeMode = "set"
+hour = 15
+clouds = 1.0
+rain = 0.95
+rainOn = "both"
+storm = true
+wind = 1.6
+waves = 2.0
+transition = "dive"
+
+[preset."Rainy window"]
+timeMode = "set"
+hour = 16.5
+clouds = 0.85
+rain = 0.6
+rainOn = "window"
+mist = 0.8
+
+[preset.Snow]
+timeMode = "set"
+hour = 14
+clouds = 0.9
+rain = 0.6
+precip = "snow"
+material = "chrome"
+
+[preset.Live]
+live = "live"
+
+[preset."On your background"]
+sky = "background"
+material = "glass"
+clouds = 0.0
+rain = 0.0
+
+[preset.Hologram]
+timeMode = "set"
+hour = 22
+material = "hologram"
+glow = 1.4
+transition = "glitch"
+effect = "clean"
+
+[preset.Newsprint]
+timeMode = "set"
+hour = 14
+effect = "dots"
+palette = "ink"
+cell = 7
+dotShape = "circle"
+dotAngle = 45
+
+[preset."Pop art"]
+timeMode = "set"
+hour = 14
+effect = "dots"
+palette = "original"
+dotGrid = "hex"
+cell = 10
+
+[preset."CMYK print"]
+timeMode = "set"
+hour = 14
+effect = "dots"
+palette = "cmyk"
+cell = 9
+
+[preset.Arcade]
+effect = "crt"
+crtMask = "shadow"
+crtCurve = 0.6
+material = "neon"
+timeMode = "set"
+hour = 23
+
+[preset.Terminal]
+timeMode = "set"
+hour = 21.5
+effect = "ascii"
+palette = "theme"
+cell = 10
+
+[preset."Low power"]
+quality = "low"
+godRays = 0.0
+bloom = 0.5
+particleCount = 16384
+
+# ---------- the passes ----------
+# What this frame holds (the world, the sky, the transition, the mark, the camera), worked out
+# once for 24 pixels, then the equalizer's 15 columns; every pass after reads it as uniforms
+# (lw_Frame) instead of working it out per pixel
+[[buffer]]
+name = "frame"
+active_for = 3          # the camera and the transition, every frame for a while after any event
+active_after = ["workspace", "theme", "click", "beat", "pointer"]
+hz = 15
+shader = "frame.frag"
+size = [45, 1]
+damage = "none"
+format = "rgba32f"
+channels = ["@audio", "", "", "", "", "", "@logo"]
+uniforms = true
+
+# The mark's outline as distances and their gradient: the mark's passes step onto its rounded
+# surface and take its normal with one read. It never changes: drawn once, then every two seconds.
+[[buffer]]
+name = "outline"
+channels = ["", "", "", "", "", "", "@logo"]
+shader = "outline.frag"
+damage = "none"
+size = [272, 272]
+format = "rgba16f"
+every = 120
+
+# The waves: a tile that repeats (the small waves, and the swell read four times as wide),
+# with its smaller copies for the far sea
+[[buffer]]
+name = "waves"
+shader = "waves.frag"
+damage = "none"
+hz = 30
+size = [128, 128]
+format = "rgba16f"
+wrap = "repeat"
+mipmap = 5
+
+# The clouds, every direction all the way round, from the middle of the camera's circle (fixed to
+# the world: the camera turning never needs them again). They drift slowly, so an eighth of
+# them at a time (slices), all of them again in about a second, and no frame pays for more than
+# its band, so volumetric clouds can afford their marching
+[[buffer]]
+name = "clouds"
+wrap = "repeat"
+slices = 8
+every = 4                # a band every 4th frame (at 30 fps; as often a second at any rate): 8 make a round
+shader = "clouds.frag"
+damage = "none"
+size = [1280, 320]
+format = "rgba16f"
+channels = ["frame"]
+
+# The world around, small, in every direction: what the mark reflects and shows through it
+[[buffer]]
+name = "env"
+shader = "env.frag"
+damage = "none"
+size = [256, 256]
+format = "rgba16f"
+mipmap = 4
+every = 24
+channels = ["frame", "", "clouds", "@background"]
+
+# The sky without its clouds, for the camera as it is (and below the horizon, what flat water
+# mirrors of it): it changes with the hour, so every 96th frame, and at once when the camera has
+# moved (moved: where it looks, lw_Frame[42]), every frame while the theme changes
+[[buffer]]
+name = "heavens"
+moved = 42
+shader = "heavens.frag"
+damage = "none"
+scale = 1.0
+format = "r11g11b10f"
+every = 96
+active_after = ["theme"]
+active_for = 2.5
+channels = ["frame", "", "", "@background"]
+
+# The sky with its clouds: the scene's passes read it in channel 1. The clouds drift slowly, so
+# every 24th frame, at once when the camera has moved (a slide), every frame while the theme
+# changes.
+[[buffer]]
+name = "sky"
+moved = 42
+shader = "sky.frag"
+scale = 1.0
+format = "r11g11b10f"
+every = 24
+phase = 0           # with the glow: the picture is drawn whole on the same frames
+active_after = ["theme"]
+active_for = 2.5
+channels = ["frame", "heavens", "clouds"]
+
+# The mark: its 13 boxes, each pixel stepped onto its rounded surface and shaded, its edges
+# smoothed (black where it is not). Drawn again as soon as it has moved most of a pixel on screen
+# (moved: it sways slowly), at least once a second, and every frame while a transition plays or
+# the pointer moves it. Drawn (and cleared) only around where it is (scissor).
+[[buffer]]
+name = "mark"
+moved = 41
+draw = "triangles"
+count = 3456          # 96 boxes of 36 vertices: room for a logo of your own (Omarchy's mark has 13)
+vertex = "mark.vert"
+shader = "mark.frag"
+blend = "none"
+depth = true
+format = "r11g11b10f"
+scissor = 22
+every = 30
+channels = ["frame", "outline", "sky", "sea", "", "", "@logo", "glow", "", "", "", "env"]
+
+# What flat water mirrors of the mark, half size (the waves bend it anyway), drawn when the mark is
+[[buffer]]
+name = "mirror"
+moved = 41
+draw = "triangles"
+count = 3456
+vertex = "mirror.vert"
+shader = "mirror.frag"
+blend = "none"
+depth = true
+scale = 0.5
+format = "rgba16f"
+scissor = 23
+damage = "none"
+every = 30
+channels = ["frame", "outline", "sky", "", "", "", "@logo", "", "", "", "", "env"]
+
+# The sea: its waves, what it mirrors, the glitter, fogged toward the horizon. Every frame (the
+# waves never stop), only below the horizon (sea.vert, and its rectangle: scissor), full rows
+# but 2 columns in 5 (seen this low, the waves are long across: side by side, at 3 x it looks
+# the same as every column), finished (tone, glow, vignette) for the picture to read as it is. Kept (fade = 1: drawn onto, never cleared), so that at 45 fps and
+# more it draws half of itself a frame (interlace), and the picture is drawn again only there.
+[[buffer]]
+name = "sea"
+slow = 0.4
+draw = "triangles"
+count = 6
+scissor = 39
+interlace = true
+vertex = "sea.vert"
+shader = "sea.frag"
+blend = "none"
+fade = 1
+scale = [0.4, 1.0]
+format = "rgb10a2"
+channels = ["frame", "sky", "", "", "waves", "", "mirror", "glow"]
+
+# The picture a quarter size, with smaller copies: bloom, god rays, a fogged window's blur
+[[buffer]]
+name = "bloom"
+shader = "bloom.frag"
+damage = "none"
+scale = 0.25
+format = "rgba16f"
+mipmap = 5
+every = 24
+channels = ["frame", "sky", "clouds", "", "waves", "mark", "mirror"]
+
+# Bloom and god rays together, for the composite to read once
+[[buffer]]
+name = "glow"
+shader = "glow.frag"
+scale = 0.125
+format = "rgba16f"
+every = 24
+phase = 0
+channels = ["frame", "bloom"]
+
+# The particles of a transition: idle (skipped) unless one is playing; drawn (and cleared) only
+# where the mark can be all through it (scissor: empty between transitions)
+[[buffer]]
+name = "sparks"
+scissor = 43
+draw = "points"
+count = "particleCount"
+vertex = "sparks.vert"
+blend = "add"
+scale = 0.5
+format = "rgba16f"
+mipmap = 3
+when = "transition=particles|random"
+channels = ["frame", "outline", "", "", "", "", "@logo"]
+
+# The cubes of a transition (95 blocks, and their reflections, 36 vertices each); the whole
+# screen while they fly, nothing between transitions (scissor)
+[[buffer]]
+name = "cubes"
+scissor = 44
+draw = "triangles"
+count = 36864         # 512 cells, and their reflections, 36 vertices each (Omarchy's mark has 95)
+vertex = "cubes.vert"
+shader = "cubes.frag"
+blend = "none"
+depth = true
+scale = 0.75
+format = "rgba16f"
+when = "transition=cubes|random"
+channels = ["frame", "", "", "", "", "", "@logo"]
+
+# The picture before a look: the sky from its pass, the sea worked out here, the mark from its
+# pass, a transition's pieces, the glow, rain and snow, tone mapped (only when there is a look)
+[[buffer]]
+name = "picture"
+shader = "picture.frag"
+scale = 1.0
+when = "effect!=clean"
+channels = ["frame", "sky", "", "sea", "", "mark", "", "glow", "sparks", "cubes", "bloom"]
+
+# The last step: the clean picture, worked out here, or a look reading the picture pass
+[image]
+shader = "main.frag"
+damage = 40
+channels = ["frame", "sky", "", "sea", "", "mark", "", "glow", "sparks", "cubes", "bloom", "picture"]

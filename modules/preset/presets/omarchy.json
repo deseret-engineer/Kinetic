@@ -1,0 +1,15 @@
+{
+  "name": "Omarchy",
+  "description": "Omarchy's mark in 3D over the sea at golden hour, under liquid glass islands, with layers that slide apart",
+  "wall": {
+    "wallpaper": "omarchy",
+    "preset": "Golden hour"
+  },
+  "bar": {
+    "background": "pill",
+    "preset": "lens"
+  },
+  "motion": {
+    "preset": "deep"
+  }
+}

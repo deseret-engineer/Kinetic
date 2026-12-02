@@ -4,22 +4,31 @@
 #   source "$KINETIC_HOME/lib/kinetic.sh"
 #
 # What it gives a module (MODULES.md has the full reference):
-#   paths       KINETIC_HOME KINETIC_CONFIG KINETIC_STATE KINETIC_BIN KINETIC_MODULE KINETIC_MODULE_DIR
+#   paths       KINETIC_HOME KINETIC_CONFIG KINETIC_STATE KINETIC_DATA KINETIC_BIN KINETIC_MODULE KINETIC_MODULE_DIR
 #   facts       one snapshot of the desktop per `kinetic` command, shared by every module it runs:
 #               fact '.engine.running', fact '.bar.pill_on', facts_refresh after a change
 #   engine      engine_running, engine_option <key>, engine_set <key> <value>, wall_bin
-#   bar         bar_is_kinetic, pill_on, bar_option <key>, shell_json, shell_config
+#   bar         bar_is_kinetic, pill_on, bar_option <key>, shell_json, shell_config, shell_commit
 #   modules     module_active <id>, module_dir <id>, module_get/module_set (your own settings)
 #   Hyprland    hypr_toggle_write <name> <lua>, hypr_toggle_remove <name>, hypr_reload
 #   people      confirm <question>, notify <title> [body], die, need
 #
-# KINETIC_HOME is set by the `kinetic` dispatcher (the install or the repo).
+# KINETIC_HOME is set by the `kinetic` dispatcher: the Omarchy plugin's folder
+# (~/.config/omarchy/plugins/deseret-engineer.kinetic), or a working copy.
 
 : "${KINETIC_HOME:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-KINETIC_VERSION=0.1.3-dev
+KINETIC_VERSION=0.2.0-dev
+# The Omarchy plugin Kinetic is (manifest.json): the shell loads its panel and app from
+# ~/.config/omarchy/plugins/<this id>. kinetic.bar, the pill bar, is a plugin of its own,
+# built from Omarchy's bar by `kinetic bar build`.
+KINETIC_PLUGIN_ID=deseret-engineer.kinetic
+KINETIC_PLUGINS="$HOME/.config/omarchy/plugins"
 KINETIC_BIN="${KINETIC_BIN:-$HOME/.local/bin}"
 KINETIC_CONFIG="${XDG_CONFIG_HOME:-$HOME/.config}/kinetic"
 KINETIC_STATE="${XDG_STATE_HOME:-$HOME/.local/state}/kinetic"
+# What setup builds and keeps outside the plugin: the bundled wallpapers the engine reads,
+# install.json, and the uninstaller that cleans up after the plugin is removed.
+KINETIC_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/kinetic"
 # modules you add (kinetic module install) live apart from Kinetic, so reinstalling keeps them
 KINETIC_MODULES_USER="${KINETIC_MODULES_USER:-${XDG_DATA_HOME:-$HOME/.local/share}/kinetic-modules}"
 SHELL_JSON="$HOME/.config/omarchy/shell.json"
@@ -50,7 +59,7 @@ wall_bin() {
   elif command -v kinetic-wall >/dev/null; then
     command -v kinetic-wall
   else
-    die "the wallpaper engine is not built (run install.sh)"
+    die "the wallpaper engine is not built (kinetic setup)"
   fi
 }
 
@@ -65,6 +74,28 @@ shell_config() {
 shell_json() {
   if [[ -s $SHELL_JSON ]]; then cat "$SHELL_JSON"; else cat "${OMARCHY_PATH:-/usr/share/omarchy}/config/omarchy/shell.json"; fi
 }
+
+# Whether shell.json can be read as it stands: absent (Omarchy's defaults apply), or whole.
+# The shell saves it in place (emptied, then written), and Omarchy's helper reads an
+# empty file as "no settings": a change made in that moment would write the defaults
+# over the user's bar layout, dock and pill.
+shell_json_whole() {
+  [[ ! -e $SHELL_JSON ]] || { [[ -s $SHELL_JSON ]] && jq -e 'type == "object"' "$SHELL_JSON" >/dev/null 2>&1; }
+}
+
+# Every change Kinetic makes to shell.json: Omarchy's commit (normalized, written
+# atomically, then the shell reloads it), only once the file reads whole. Waits up to
+# 3 s for a save in progress, then refuses rather than guess.
+#   shell_commit '.bar.pill.x = 1' [jq args...]
+# (A subshell: Omarchy's helper sets traps and functions of its own.)
+shell_commit() (
+  program=$1
+  shift
+  for _ in 1 2 3 4 5 6 7 8 9 10; do shell_json_whole && break; sleep 0.3; done
+  shell_json_whole || die "$SHELL_JSON is being written or is not valid JSON right now: left alone (try again)"
+  shell_config
+  commit "$NORMALIZE | $program" "$@"
+)
 
 # ---------- facts: what every module would otherwise each look up ----------
 # One snapshot per `kinetic` command: the dispatcher hands every module it runs

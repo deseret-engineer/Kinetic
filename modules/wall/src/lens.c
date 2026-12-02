@@ -46,6 +46,8 @@ struct lens_slot {
 };
 
 static struct lens_slot slots[LENS_SLOTS];
+static unsigned serial; /* counts changes to any glass: a frame after one draws all of the picture */
+unsigned lw_lens_serial(void) { return serial; }
 static GLuint prog;
 static GLint u_tex, u_box, u_rect, u_radius, u_count, u_optics, u_look, u_light, u_tint;
 
@@ -211,6 +213,7 @@ int lw_lens_command(int argc, char **argv, char *out, size_t len) {
   }
   if (argc == 3 && !strcmp(argv[2], "off")) {
     drop(slot_for(argv[1], false));
+    serial++;
     redraw(argv[1]);
     return snprintf(out, len, "ok\n");
   }
@@ -230,6 +233,7 @@ int lw_lens_command(int argc, char **argv, char *out, size_t len) {
   s->n = n;
   memcpy(s->rect, rects, sizeof rects);
   s->op = op;
+  serial++;
   redraw(argv[1]);
   return snprintf(out, len, "ok %d\n", n);
 }
@@ -361,6 +365,27 @@ void lw_lens_leave_context(void) {
 }
 
 void lw_lens_draw(struct lw_output *o) { draw(slot_for(o->name, false), 0, o->bw, o->bh, o->lw, o->lh); }
+
+/* Where the glass will be drawn on this output (x, y, w, h, GL pixels, as draw() copies it):
+ * a wallpaper drawn only where it changed must draw this part every frame, or the glass would
+ * be laid over last frame's glass. False: no glass here. */
+bool lw_lens_bounds(struct lw_output *o, int r[4]) {
+  struct lens_slot *s = slot_for(o->name, false);
+  if (!s || s->n == 0 || o->lw <= 0 || o->lh <= 0) return false;
+  float sx = (float)o->bw / o->lw, sy = (float)o->bh / o->lh;
+  float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+  for (int i = 0; i < s->n; i++) {
+    float *q = s->rect[i];
+    float w = q[2] * sx, h = q[3] * sy, cx = (q[0] + q[2] * 0.5f) * sx, cy = o->bh - (q[1] + q[3] * 0.5f) * sy;
+    x0 = fminf(x0, cx - w * 0.5f), x1 = fmaxf(x1, cx + w * 0.5f);
+    y0 = fminf(y0, cy - h * 0.5f), y1 = fmaxf(y1, cy + h * 0.5f);
+  }
+  int bx0 = (int)fmaxf(0, floorf(x0) - 2), by0 = (int)fmaxf(0, floorf(y0) - 2);
+  int bx1 = (int)fminf(o->bw, ceilf(x1) + 2), by1 = (int)fminf(o->bh, ceilf(y1) + 2);
+  if (bx1 <= bx0 || by1 <= by0) return false;
+  r[0] = bx0, r[1] = by0, r[2] = bx1 - bx0, r[3] = by1 - by0;
+  return true;
+}
 
 /* For `thumbnail --glass`: preview the glass offscreen, in a w x h frame. */
 void lw_lens_draw_offscreen(GLuint fbo, int w, int h) { draw(slot_for("offscreen", false), fbo, w, h, w, h); }

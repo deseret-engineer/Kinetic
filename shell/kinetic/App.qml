@@ -1,12 +1,12 @@
 import QtQuick
 import QtQuick.Controls
 import Quickshell
+import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 import "components"
 import "pages"
-import "KineticEnv.js" as KineticEnv
 
 // The Kinetic app: a window of the Omarchy shell listing every module's pages.
 // The list comes from the modules' manifests (module.json `pages`), so a module
@@ -15,6 +15,10 @@ import "KineticEnv.js" as KineticEnv
 // the row, the others nest under it (Wallpaper: Library, Engine), and the group
 // folds. Modules, at the bottom, adds, removes and switches them.
 // `kinetic app [page]` (or the launcher's Kinetic entry) opens it.
+//
+// It is the Kinetic plugin's service (manifest.json), so it runs whenever the plugin
+// is on, and looks after setup: once when the plugin arrives (it asks first, on the
+// Setup page), again by itself after every update of the plugin's files.
 Item {
   id: root
   property var shell: null
@@ -30,8 +34,17 @@ Item {
     var k = JSON.stringify(computedEntries)
     if (k !== entriesKey) { entriesKey = k; entries = computedEntries }
   }
+  // Setup leads while Kinetic is not set up (then it is the only page) or its last setup
+  // stopped. A page without a row: the gear beside Reload opens Settings.
+  readonly property var setupEntry: ({ id: "setup", module: "", label: kinetic.tr("app.setup"),
+               icon: "󰏗", builtin: true, url: Qt.resolvedUrl("pages/SetupPage.qml"), props: {},
+               parent: "", parentLabel: "", children: 0, last: false })
+  readonly property var settingsEntry: ({ id: "settings", module: "", label: kinetic.tr("app.settings"),
+               icon: "󰒓", builtin: true, url: Qt.resolvedUrl("pages/SettingsPage.qml"), props: {},
+               parent: "", parentLabel: "", children: 0, last: false, hidden: true })
   readonly property var computedEntries: {
-    var out = [], head = null
+    if (!kinetic.setUp) return [setupEntry, settingsEntry]
+    var out = kinetic.setupFailed || kinetic.tab === "setup" ? [setupEntry] : [], head = null
     for (var i = 0; i < kinetic.pages.length; i++) {
       var p = kinetic.pages[i]
       if (!kinetic.moduleActive(p.module)) continue
@@ -45,10 +58,7 @@ Item {
     out.push({ id: "modules", module: "", label: kinetic.tr("app.modules"),
                icon: "󰕰", builtin: true, url: Qt.resolvedUrl("pages/ModulesPage.qml"), props: {},
                parent: "", parentLabel: "", children: 0, last: false })
-    // a page without a row in the list: the gear beside Reload opens it
-    out.push({ id: "settings", module: "", label: kinetic.tr("app.settings"),
-               icon: "󰒓", builtin: true, url: Qt.resolvedUrl("pages/SettingsPage.qml"), props: {},
-               parent: "", parentLabel: "", children: 0, last: false, hidden: true })
+    out.push(settingsEntry)
     return out
   }
   readonly property var ids: entries.map(function(p) { return p.id })
@@ -56,9 +66,15 @@ Item {
     for (var i = 0; i < entries.length; i++) if (entries[i].id === id) return entries[i]
     return null
   }
-  readonly property var current: pageFor(kinetic.tab) || entries[entries.length - 1]
-  // a page whose module was just switched off (or removed): go to the modules
-  onIdsChanged: if (kinetic.modules.length > 0 && ids.indexOf(kinetic.tab) < 0) kinetic.tab = "modules"
+  readonly property var current: pageFor(kinetic.tab) || entries[0]
+  readonly property bool searching: kinetic.settingsQuery.trim() !== ""
+  // a page that went away: a module just switched off (or removed) goes to the modules;
+  // Kinetic just set up goes to the wallpaper
+  onIdsChanged: if (ids.indexOf(kinetic.tab) < 0) {
+    if (!kinetic.setUp) kinetic.tab = "setup"
+    else if (kinetic.tab !== "setup" && kinetic.modules.length > 0 && ids.indexOf("modules") >= 0) kinetic.tab = "modules"
+    else kinetic.tab = ids.indexOf("wallpaper") >= 0 ? "wallpaper" : ids[0]
+  }
 
   // Folded groups, by the id of their first page. Showing a page opens its group;
   // folding the group of the page showing moves to the group's first page.
@@ -84,27 +100,44 @@ Item {
     live: window.visible && ["wallpaper", "library", "glass", "light", "engine"].indexOf(kinetic.tab) >= 0
   }
 
-  // What Kinetic builds from Omarchy (the pill bar from its bar, the Hyprland plugin
-  // for its Hyprland) may be from before an update that came without Omarchy's
-  // post-update hook: pacman, an AUR helper. Once per start, bring both up to date;
-  // each does nothing when current, and notifies once when it cannot. The shell picks
-  // up a rebuilt bar by itself.
-  Component.onCompleted: {
-    Quickshell.execDetached([KineticEnv.KINETIC, "bar", "sync", "--notify"])
-    Quickshell.execDetached([KineticEnv.KINETIC, "glass", "plugin", "sync", "--notify"])
+  // Once per start of this service (the shell's start, the plugin switched on or updated):
+  // `kinetic setup auto`. Set up from these files: it brings what Kinetic builds from
+  // Omarchy up to date (the pill bar from its bar, the Hyprland plugin for its Hyprland),
+  // for updates that came without Omarchy's post-update hook. Set up from other files
+  // (the plugin was updated): it sets up again in the background. Never set up: it
+  // answers 3 the first time, and the app opens on its Setup page, which asks.
+  Process {
+    id: autoSetup
+    command: [kinetic.cli, "setup", "auto"]
+    running: true
+    onExited: function(exitCode) {
+      if (exitCode === 3) root.open("setup")
+      kinetic.refreshSetup()
+    }
   }
+
+  // When the plugin goes (`omarchy plugin remove`), Kinetic's other parts must go with it:
+  // the engine, its service, the pill bar, Hyprland's files, the menu rows. Every time this
+  // service unloads, the uninstaller setup kept outside the plugin looks again a little
+  // later, and does nothing unless the plugin's folder is gone by then.
+  readonly property string uninstaller: (Quickshell.env("XDG_DATA_HOME") || Quickshell.env("HOME") + "/.local/share")
+    + "/kinetic/uninstall/uninstall.sh"
+  Component.onDestruction: Quickshell.execDetached(["systemd-run", "--user", "--quiet", "--collect", "--on-active=20",
+    "--unit=kinetic-removal-check", root.uninstaller, "--if-removed"])
 
   // Closing the window from Hyprland (Super + W, a close button) destroys it while
   // Quickshell still counts it visible, so setting visible again would do nothing.
   // Opening always maps it afresh, which also brings it to the current workspace.
   function open(page) {
     if (/^[a-z][a-z0-9-]*$/.test(String(page))) kinetic.tab = String(page)
-    if (kinetic.modules.length > 0 && ids.indexOf(kinetic.tab) < 0) kinetic.tab = "modules" // off, or no such page
+    if (!kinetic.setUp) kinetic.tab = "setup"
+    else if (kinetic.modules.length > 0 && ids.indexOf(kinetic.tab) < 0) kinetic.tab = "modules" // off, or no such page
     window.visible = false
     window.visible = true
     kinetic.refresh()
     kinetic.refreshModules()
-    kinetic.maybeCheckUpdates() // once a day at most, if the setting is on
+    kinetic.refreshSetup()
+    if (kinetic.setUp) kinetic.maybeCheckUpdates() // once a day at most, if the setting is on
   }
 
   ShellIpc {
@@ -117,6 +150,8 @@ Item {
   Connections {
     target: kinetic
     function onTabChanged() {
+      kinetic.settingsQuery = "" /* a page picked: the searches give way */
+      kinetic.wallQuery = ""
       var p = root.pageFor(kinetic.tab)
       if (p && root.folded[p.parent]) root.fold(p.parent, false)
       Qt.callLater(function() {
@@ -144,7 +179,7 @@ Item {
     implicitHeight: 740
     minimumSize: Qt.size(760, 520)
 
-    // Keys: Escape closes, Ctrl + 1-9 picks a row, Ctrl + Tab steps through the rows.
+    // Keys: Escape closes, Ctrl + 1-9 picks a row, Ctrl + Tab steps through the rows, Ctrl + F searches.
     Item {
       id: keys
       anchors.fill: parent
@@ -155,6 +190,7 @@ Item {
         if (event.key === Qt.Key_Escape && !kinetic.editingValue) { window.visible = false; event.accepted = true }
         else if ((event.modifiers & Qt.ControlModifier) && event.key >= Qt.Key_1 && event.key <= Qt.Key_9 && event.key - Qt.Key_1 < rows.length) { kinetic.tab = rows[event.key - Qt.Key_1]; event.accepted = true }
         else if (event.key === Qt.Key_F5 || ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_R)) { kinetic.reloadAll(); event.accepted = true }
+        else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_F) { settingsSearch.forceActiveFocus(); event.accepted = true }
         else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_Tab) { root.step(1); event.accepted = true }
         else if ((event.modifiers & Qt.ControlModifier) && event.key === Qt.Key_Backtab) { root.step(-1); event.accepted = true }
       }
@@ -179,12 +215,33 @@ Item {
           PlainText { width: parent.width; text: kinetic.tr("app.subtitle"); opacity: 0.55; font.pixelSize: Style.font.caption }
         }
 
-        Flickable {
+        // every setting in Kinetic, found by name (SearchPage takes the page's place while it is used)
+        TextField {
+          id: settingsSearch
           anchors.left: parent.left
           anchors.right: parent.right
           anchors.top: brand.bottom
+          anchors.topMargin: Style.space(14)
+          anchors.leftMargin: Style.space(10)
+          anchors.rightMargin: Style.space(10)
+          placeholderText: kinetic.tr("app.search")
+          foreground: kinetic.fg
+          text: kinetic.settingsQuery
+          onTextChanged: if (text !== kinetic.settingsQuery) { kinetic.settingsQuery = text; scroll.ScrollBar.vertical.position = 0 }
+          onActiveFocusChanged: kinetic.editingValue = activeFocus
+          Keys.onEscapePressed: function(event) {
+            if (text !== "") text = ""
+            else keys.forceActiveFocus()
+            event.accepted = true
+          }
+        }
+
+        Flickable {
+          anchors.left: parent.left
+          anchors.right: parent.right
+          anchors.top: settingsSearch.bottom
           anchors.bottom: reloadButton.top
-          anchors.topMargin: Style.space(16)
+          anchors.topMargin: Style.space(12)
           anchors.bottomMargin: Style.space(10)
           anchors.leftMargin: Style.space(10)
           anchors.rightMargin: Style.space(10)
@@ -212,7 +269,7 @@ Item {
                 visible: !modelData.hidden && (!nested || !root.folded[modelData.parent])
                 x: indent
                 width: parent.width - indent
-                height: nested ? Style.space(36) : Math.max(Style.space(52), label.implicitHeight + Style.space(16))
+                height: nested ? Style.space(34) : Math.max(Style.space(44), label.implicitHeight + Style.space(16))
                 radius: Style.cornerRadius
                 color: current ? Qt.rgba(kinetic.accent.r, kinetic.accent.g, kinetic.accent.b, 0.18)
                   : hover.containsMouse ? Qt.rgba(kinetic.fg.r, kinetic.fg.g, kinetic.fg.b, 0.06) : "transparent"
@@ -254,7 +311,7 @@ Item {
                   anchors.fill: parent
                   hoverEnabled: true
                   cursorShape: Qt.PointingHandCursor
-                  onClicked: { kinetic.tab = entry.modelData.id; keys.forceActiveFocus() }
+                  onClicked: { kinetic.settingsQuery = ""; kinetic.tab = entry.modelData.id; keys.forceActiveFocus() }
                 }
                 // folds and unfolds the group
                 Rectangle {
@@ -311,7 +368,7 @@ Item {
           selected: kinetic.tab === "settings"
           foreground: kinetic.fg
           fontFamily: kinetic.fontFamily
-          onClicked: kinetic.tab = "settings"
+          onClicked: { kinetic.settingsQuery = ""; kinetic.tab = "settings" }
           Rectangle {
             visible: kinetic.updateWaiting
             anchors.right: parent.right
@@ -384,27 +441,35 @@ Item {
           // the wallpaper's pages lead with what is showing and its switch
           WallHero {
             width: parent.width
-            visible: !!root.current.hero
+            visible: !!root.current.hero && !root.searching
             ctx: kinetic
           }
           Column {
             width: parent.width
-            visible: !root.current.hero
+            visible: !root.current.hero || root.searching
             spacing: Style.space(2)
             // a nested page names its group first
             PlainText {
               width: parent.width
-              visible: !!root.current.parentLabel
+              visible: !!root.current.parentLabel && !root.searching
               text: root.current.parentLabel + "  ›"
               opacity: 0.55
               font.pixelSize: Style.font.caption
             }
-            PlainText { text: root.current.label; font.pixelSize: Style.font.title; font.bold: true }
+            PlainText { text: root.searching ? kinetic.tr("app.searchTitle") : root.current.label; font.pixelSize: Style.font.title; font.bold: true }
+            // what the page is for (the module's manifest says), or what the search looks through
+            PlainText {
+              width: parent.width
+              visible: text !== ""
+              text: root.searching ? kinetic.tr("app.searchAbout") : (root.current.about || "")
+              opacity: 0.55
+              font.pixelSize: Style.font.bodySmall
+            }
           }
           TextField {
             id: search
             width: parent.width
-            visible: !!root.current.search && !kinetic.offline
+            visible: !!root.current.search && !kinetic.offline && !root.searching
             placeholderText: kinetic.tr("search")
             foreground: kinetic.fg
             text: kinetic.query
@@ -455,11 +520,18 @@ Item {
                 readonly property bool here: root.current.id === modelData.id
                 property bool wanted: false
                 width: parent.width
-                visible: here && !(kinetic.offline && modelData.module === "wall")
+                visible: here && !root.searching && !(kinetic.offline && modelData.module === "wall")
                 onHereChanged: if (here && !wanted) { wanted = true; setSource(modelData.url, Object.assign({ ctx: kinetic }, modelData.props)) }
                 Component.onCompleted: if (here) { wanted = true; setSource(modelData.url, Object.assign({ ctx: kinetic }, modelData.props)) }
                 onStatusChanged: if (status === Loader.Error) console.warn("Kinetic: page " + modelData.id + " did not load: " + modelData.url)
               }
+            }
+            // a search of every setting, in the page's place
+            Loader {
+              width: parent.width
+              active: root.searching
+              visible: active
+              sourceComponent: Component { SearchPage { ctx: kinetic } }
             }
           }
         }

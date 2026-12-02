@@ -20,7 +20,9 @@ g++ -O2 -shared -fPIC -std=c++2b --no-gnu-unique -Wall -Wno-unused-parameter \
     "$here/kinetic-glass.cpp" -o "$tmp" "${cflags[@]}" -lGLESv2
 mv -f "$tmp" "$out"
 trap - EXIT
-# the Hyprland commit it was built for, so Kinetic can tell when Hyprland has moved on
+# the Hyprland commit it was built for, so Kinetic can tell when Hyprland has moved on,
+# and what it was built from, so an update of the plugin itself is followed too
 inc=$(pkg-config --variable=includedir hyprland 2>/dev/null || true)
 sed -n 's/.*GIT_COMMIT_HASH *"\(.*\)".*/\1/p' "${inc:-/usr/include}/hyprland/src/version.h" > "$out.hyprland" 2>/dev/null || true
+cat "$here/kinetic-glass.cpp" "$here/build.sh" | sha256sum | cut -d' ' -f1 > "$out.source"
 echo "$out"

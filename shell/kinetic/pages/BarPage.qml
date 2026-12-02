@@ -41,72 +41,44 @@ Column {
     }
   }
 
-  PanelSectionHeader { text: page.ctx.tr("bar.background"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-  ButtonGroup {
-    options: [
-      { value: "pill", label: page.ctx.tr("bar.bg.pill") },
-      { value: "glassy", label: page.ctx.tr("bar.bg.glassy") },
-      { value: "opaque", label: page.ctx.tr("bar.bg.opaque") },
-      { value: "none", label: page.ctx.tr("bar.bg.none") }
-    ]
-    value: page.cfg ? page.cfg.background : "opaque"
-    foreground: page.ctx.fg
-    fontFamily: page.ctx.fontFamily
-    onChanged: function(v) { page.ctx.send("bar", v === "pill" ? ["on"] : ["off", v]) }
-  }
-
-  PlainText {
-    width: parent.width
-    visible: page.ctx.pillOn
-    text: page.ctx.tr("bar.glass." + page.ctx.glassNow)
-    wrapMode: Text.Wrap
-    elide: Text.ElideNone
-    opacity: 0.6
-    font.pixelSize: Style.font.caption
-  }
-
-  PanelSectionHeader { text: page.ctx.tr("presets"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-  Flow {
-    width: parent.width
-    spacing: Style.space(4)
-    Repeater {
-      model: page.ctx.barPresets
-      delegate: Button {
-        required property var modelData
-        text: modelData.charAt(0).toUpperCase() + modelData.slice(1)
-        bordered: true
-        foreground: page.ctx.fg
-        fontFamily: page.ctx.fontFamily
-        fontSize: Style.font.bodySmall
-        onClicked: page.ctx.send("bar", ["preset", modelData])
-      }
-    }
-    Button {
-      iconText: "󰑓"
-      tooltipText: page.ctx.tr("bar.resetAll")
-      bordered: true
+  SettingsCard {
+    ctx: page.ctx
+    title: page.ctx.tr("bar.background")
+    about: page.ctx.pillOn ? page.ctx.tr("bar.glass." + page.ctx.glassNow) : ""
+    resettable: false
+    ButtonGroup {
+      options: [
+        { value: "pill", label: page.ctx.tr("bar.bg.pill") },
+        { value: "glassy", label: page.ctx.tr("bar.bg.glassy") },
+        { value: "opaque", label: page.ctx.tr("bar.bg.opaque") },
+        { value: "none", label: page.ctx.tr("bar.bg.none") }
+      ]
+      value: page.cfg ? page.cfg.background : "opaque"
       foreground: page.ctx.fg
-      onClicked: page.ctx.send("bar", ["reset"])
+      fontFamily: page.ctx.fontFamily
+      onChanged: function(v) { page.ctx.send("bar", v === "pill" ? ["on"] : ["off", v]) }
     }
   }
 
-  // Every option, grouped as the schema groups them.
+  PresetsCard {
+    visible: page.ctx.pillOn
+    ctx: page.ctx
+    names: page.ctx.barPresets
+    titleCase: true
+    resetTip: page.ctx.tr("bar.resetAll")
+    onPicked: function(name) { page.ctx.send("bar", ["preset", name]) }
+    onResetRequested: page.ctx.send("bar", ["reset"])
+  }
+
+  // Every option, a card per group the schema has.
   Repeater {
     model: page.ctx.pillOn ? page.ctx.barGroups.filter(function(g) { return page.withGlass || g.group !== "Glass" }) : []
-    delegate: Column {
+    delegate: SettingsCard {
       required property var modelData
-      width: page.width
-      spacing: Style.space(10)
-      PanelSectionHeader { text: page.ctx.tr("bar.group." + modelData.group); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-      Repeater {
-        model: modelData.items
-        delegate: SettingRow {
-          required property var modelData
-          ctx: page.ctx
-          item: modelData
-          kind: "bar"
-        }
-      }
+      ctx: page.ctx
+      title: page.ctx.tr("bar.group." + modelData.group)
+      items: modelData.items
+      kind: "bar"
     }
   }
 }

@@ -1,5 +1,6 @@
 #!/bin/bash
-# Kinetic, after an Omarchy update: bring what Kinetic builds from Omarchy up to date.
+# Kinetic, after an Omarchy update (~/.config/omarchy/hooks/post-update.d/kinetic-bar,
+# put there by `kinetic setup`): bring what Kinetic builds from Omarchy up to date.
 #  - kinetic.bar, built from Omarchy's own bar so the pill keeps every upstream
 #    change. Where this Omarchy's bar no longer takes a part of the pill, it is
 #    built without that part; where it takes none, the previous build stays.
@@ -8,6 +9,5 @@
 # Each notifies once when it cannot. The Kinetic app runs the same at the shell's
 # start, for updates that came another way (pacman, an AUR helper).
 command -v kinetic >/dev/null || exit 0
-kinetic bar sync --notify || true
-kinetic glass plugin sync --notify || true
+kinetic setup sync --notify || true
 exit 0

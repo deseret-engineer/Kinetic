@@ -27,7 +27,10 @@ The result must also parse (qmlformat) before it replaces the previous build.
     build.py --sync [--notify]           build only if Omarchy's bar or Kinetic changed since the last build;
                                          --notify: a desktop notification when the bar cannot be built whole
     build.py --status [--json]           is kinetic.bar current, and whole?
-    build.py --env DIR                   only write KineticEnv.js and schema.js into DIR (for the panel)
+
+The bar is a plugin of its own (kinetic.bar, in ~/.config/omarchy/plugins), apart from
+the Kinetic plugin: Omarchy picks a bar by its plugin id. It finds Kinetic through the
+commands `kinetic setup` puts in ~/.local/bin (KineticEnv.js, generated into it).
 """
 import argparse
 import bisect
@@ -686,7 +689,7 @@ def js_string(s):
 
 
 def env_js():
-    """KineticEnv.js: this install's paths and the pill schema, for the bar and the panel."""
+    """KineticEnv.js: where the bar finds Kinetic's commands and state, and the pill's schema."""
     def schema(path):
         with open(path, encoding="utf-8") as f:
             s = json.load(f)
@@ -715,7 +718,7 @@ def env_js():
 
 
 def write_env(dest):
-    """The shared pieces a Kinetic shell plugin needs: KineticEnv.js and schema.js."""
+    """What the bar needs of Kinetic beside its own files: KineticEnv.js and schema.js."""
     with open(os.path.join(dest, "KineticEnv.js"), "w", encoding="utf-8") as f:
         f.write(env_js())
     shutil.copy2(os.path.join(KINETIC, "lib", "schema.js"), dest)
@@ -1060,11 +1063,7 @@ def main():
     ap.add_argument("--notify", action="store_true", help="with --sync: a notification when the bar cannot be built whole")
     ap.add_argument("--status", action="store_true", help="whether kinetic.bar is current and whole")
     ap.add_argument("--json", action="store_true", help="with --status: as JSON")
-    ap.add_argument("--env", metavar="DIR", help="only write KineticEnv.js and schema.js into DIR (for the panel)")
     args = ap.parse_args()
-    if args.env:
-        write_env(args.env)
-        return 0
     if args.status:
         s = status(args.stock, args.out)
         print(json.dumps(s) if args.json else status_text(s))

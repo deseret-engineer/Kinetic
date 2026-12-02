@@ -79,8 +79,7 @@ apply() {
     if [[ $bg == pill ]]; then
       [[ $(shell_json | jq -r '.bar.id // ""') == kinetic.bar ]] || "$KINETIC_HOME/modules/bar/module.sh" use >/dev/null
     fi
-    shell_config
-    commit "$NORMALIZE | .bar.background = \$bg | del(.bar.transparent)
+    shell_commit ".bar.background = \$bg | del(.bar.transparent)
             | if \$pill != null then .bar.pill = \$pill else . end" --arg bg "$bg" --argjson pill "$pill"
     [[ $bg == pill ]] || omarchy-bar background "$bg" >/dev/null
   fi

@@ -55,8 +55,7 @@ checked() {
 set_key() {
   local v
   v=$(checked "$1" "$2") || die "$v"
-  shell_config
-  commit "$NORMALIZE | .bar.pill = ((.bar.pill // {}) + {(\$k): \$v})" --arg k "$1" --argjson v "$v"
+  shell_commit ".bar.pill = ((.bar.pill // {}) + {(\$k): \$v})" --arg k "$1" --argjson v "$v"
 }
 
 active_bar_is_kinetic() { [[ $(shell_json | jq -r '.bar.id // "omarchy.bar"') == "kinetic.bar" ]]; }
@@ -90,8 +89,7 @@ shift || true
 case "$cmd" in
   on)
     active_bar_is_kinetic || use
-    shell_config
-    commit "$NORMALIZE | .bar.background = \"pill\" | del(.bar.transparent)"
+    shell_commit ".bar.background = \"pill\" | del(.bar.transparent)"
     [[ -z ${1:-} ]] || set_key style "$1"
     ;;
   off)
@@ -104,8 +102,7 @@ case "$cmd" in
   set) set_key "${1:?key}" "${2:?value}" ;;
   unset)
     jq -e --arg k "${1:?key}" '.options | any(.key == $k)' "$SCHEMA" >/dev/null || die "unknown option: $1"
-    shell_config
-    commit "$NORMALIZE | .bar.pill = ((.bar.pill // {}) | del(.[\$k]))" --arg k "$1"
+    shell_commit ".bar.pill = ((.bar.pill // {}) | del(.[\$k]))" --arg k "$1"
     ;;
   get)
     if [[ -n ${1:-} ]]; then shell_json | jq --arg k "$1" '.bar.pill[$k]'
@@ -118,12 +115,11 @@ case "$cmd" in
       (.default | if type == "object" then (if .by then "by \(.by)" else "from \(.from)" end) else tostring end),
       (.description // .label)] | @tsv' "$SCHEMA" | column -t -s $'\t'
     ;;
-  reset) shell_config; commit "$NORMALIZE | del(.bar.pill)" ;;
+  reset) shell_commit "del(.bar.pill)" ;;
   preset)
     p=$(jq -ce --arg n "${1:?preset name}" '.presets[$n]' "$SCHEMA") || die "no preset named '$1'"
     active_bar_is_kinetic || use
-    shell_config
-    commit "$NORMALIZE | .bar.background = \"pill\" | del(.bar.transparent) | .bar.pill = \$p" --argjson p "$p"
+    shell_commit ".bar.background = \"pill\" | del(.bar.transparent) | .bar.pill = \$p" --argjson p "$p"
     ;;
   presets) jq -r '.presets | keys[]' "$SCHEMA" ;;
   build) build "$@" ;;
@@ -133,8 +129,7 @@ case "$cmd" in
   active) active_bar_is_kinetic && echo true || echo false ;;
   enable) "$KINETIC_HOME/kinetic" bar on ;;
   disable) # Omarchy's own bar; a pill background becomes glassy
-    shell_config
-    commit "$NORMALIZE | if .bar.background == \"pill\" then .bar.background = \"glassy\" else . end"
+    shell_commit "if .bar.background == \"pill\" then .bar.background = \"glassy\" else . end"
     omarchy-bar use omarchy.bar
     "$HERE/blur" off >/dev/null 2>&1 || true
     ;;

@@ -38,10 +38,10 @@ class Refused(Exception):
 
 
 def wall_bin():
-    """The engine: the installed one, else the repository's build."""
-    found = shutil.which("kinetic-wall")
-    if found:
-        return found
+    """The engine: the one `kinetic setup` installed, one on PATH, else the repository's build."""
+    for found in (os.path.join(HOME, ".local/bin/kinetic-wall"), shutil.which("kinetic-wall")):
+        if found and os.access(found, os.X_OK):
+            return found
     built = os.path.join(modman.KINETIC_HOME, "modules/wall/build/kinetic-wall")
     if os.access(built, os.X_OK):
         return built

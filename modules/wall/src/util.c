@@ -56,6 +56,57 @@ char *lw_read_file(const char *path, size_t *len) {
   return buf;
 }
 
+/* The process's DRM file (EGL opens it): the first fd whose fdinfo names a driver; kept
+ * until a read of it fails */
+static int gpu_fd = -1;
+static bool gpu_read(int fd, struct lw_gpu_counters *c) {
+  char path[64];
+  snprintf(path, sizeof path, "/proc/self/fdinfo/%d", fd);
+  char *s = lw_read_file(path, NULL);
+  if (!s) return false;
+  bool drm = strstr(s, "drm-driver:") != NULL;
+  /* the busiest engine (msm and panfrost have one, "gpu"/"fragment"; others several):
+   * its time, and its cycles and top clock where told */
+  char best[32] = "";
+  double busy = -1;
+  for (char *l = strstr(s, "drm-engine-"); l; l = strstr(l + 1, "drm-engine-")) {
+    char name[32];
+    double ns;
+    if (sscanf(l, "drm-engine-%31[^:]: %lf", name, &ns) == 2 && ns > busy) busy = ns, snprintf(best, sizeof best, "%s", name);
+  }
+  *c = (struct lw_gpu_counters){0};
+  if (drm && busy >= 0) {
+    c->busy_ns = busy;
+    char key[64];
+    snprintf(key, sizeof key, "drm-cycles-%s:", best);
+    char *k = strstr(s, key);
+    if (k) c->cycles = strtod(k + strlen(key), NULL);
+    snprintf(key, sizeof key, "drm-maxfreq-%s:", best);
+    k = strstr(s, key);
+    if (k) c->maxfreq = strtod(k + strlen(key), NULL);
+  }
+  free(s);
+  return drm && busy >= 0;
+}
+bool lw_gpu_counters(struct lw_gpu_counters *c) {
+  if (gpu_fd >= 0 && gpu_read(gpu_fd, c)) return true;
+  gpu_fd = -1;
+  for (int fd = 3; fd < 256; fd++) {
+    char path[64], link[64];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    ssize_t n = readlink(path, link, sizeof link - 1);
+    if (n <= 0) continue;
+    link[n] = 0;
+    if (strncmp(link, "/dev/dri/", 9)) continue;
+    if (gpu_read(fd, c)) {
+      gpu_fd = fd;
+      return true;
+    }
+  }
+  *c = (struct lw_gpu_counters){0};
+  return false;
+}
+
 const char *lw_home(void) {
   const char *h = getenv("HOME");
   return h ? h : "/tmp";

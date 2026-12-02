@@ -84,9 +84,25 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
   the integer hash `lw_uhash` that every wallpaper can use.
 - **The Art of Code** (Martijn Steinrucken): the short `fract`/`dot` hash behind
   `lw_hash`, a one-liner widely shared on Shadertoy.
+- **Jim Hejl and Richard Burgess-Dawson**: the filmic tone mapping fit (a toe, a
+  shoulder and the display's gamma in one rational curve) the Omarchy wallpaper
+  tone maps with, as John Hable presented it ("Filmic Tonemapping Operators", 2010).
+- **NOAA's Global Monitoring Laboratory**, "General Solar Position Calculations"
+  (public domain): the approximation of the equation of time and the sun's
+  declination the engine works sunrise, sunset and the sun's height out with (`uSun`).
+- **[tzdata](https://www.iana.org/time-zones)** (public domain), read where your
+  system keeps it: the place of your time zone, for the sun before anything
+  better is known. Nothing of it is included.
+- **[Open-Meteo](https://open-meteo.com)**: the weather wallpapers follow when
+  you set them to live, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+  (`kinetic-wall-weather`; nothing is fetched otherwise).
+- **[geo.omarchy.org](https://geo.omarchy.org)**: where your network is, for the
+  weather and the sun while Omarchy's weather location has no coordinates, as
+  Omarchy's own weather panel asks (`kinetic-wall-weather`).
 - **[Omarchy](https://github.com/omacom/omarchy)** (MIT License): Kinetic's bar
-  is built on your machine from Omarchy's own bar, and Kinetic runs inside the
-  Omarchy shell.
+  is built on your machine from Omarchy's own bar, Kinetic runs inside the
+  Omarchy shell, and the Omarchy wallpaper draws Omarchy's mark (the 15 × 15
+  blocks of its icon).
 
 ## Built with
 

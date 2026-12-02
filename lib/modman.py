@@ -42,8 +42,8 @@ USER = os.environ.get("KINETIC_MODULES_USER") or os.path.join(
     os.environ.get("XDG_DATA_HOME") or os.path.join(HOME, ".local/share"), "kinetic-modules")
 CACHE = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "kinetic")
 STAGING = os.path.join(CACHE, "staging")
-# the app's own files: a module's pages import "../kinetic-ui/components"
-APP_UI = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.join(HOME, ".config"), "omarchy/plugins/kinetic.app")
+# the app's own files, in the Kinetic plugin: a module's pages import "../kinetic-ui/components"
+APP_UI = os.path.join(KINETIC_HOME, "shell", "kinetic")
 RECORD = ".kinetic-install.json"
 
 ID = re.compile(r"^[a-z][a-z0-9-]{0,31}$")

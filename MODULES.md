@@ -142,8 +142,10 @@ the same files. `fact '<jq path>'` reads it; after you change something,
 | `confirm <question>` | Yes or no on the terminal; `--yes` answers it, and without a terminal the answer is no |
 | `notify <title> [body]` | A desktop notification |
 | `die <message>`, `need <command>...` | Stop with a message; check tools are there |
-| `wall_bin`, `shell_json`, `shell_config` | The engine binary; Omarchy's shell.json; Omarchy's helper for changing it |
-| `KINETIC_CONFIG`, `KINETIC_STATE`, `KINETIC_BIN` | Kinetic's folders |
+| `wall_bin`, `shell_json` | The engine binary; Omarchy's shell.json as it stands (or Omarchy's defaults) |
+| `shell_commit '<jq>' [jq args]` | Change shell.json: normalized, written whole, the shell reloads it. It waits for a save in progress and refuses a file it cannot read, so the user's bar layout is never lost to a half-written file |
+| `KINETIC_CONFIG`, `KINETIC_STATE`, `KINETIC_DATA`, `KINETIC_BIN` | Kinetic's folders |
+| `KINETIC_HOME`, `KINETIC_PLUGIN_ID` | The Kinetic plugin's folder (write nothing in it: the shell reloads the plugin on every change there), and its id |
 
 ## A page in the app
 
@@ -152,7 +154,7 @@ the same files. `fact '<jq path>'` reads it; after you change something,
 import QtQuick
 import qs.Commons
 import qs.Ui
-import "../kinetic-ui/components"   // Kinetic's components (Kinetic links kinetic-ui into your folder)
+import "../kinetic-ui/components"   // Kinetic's components (Kinetic links kinetic-ui to the app's folder in its plugin)
 
 Column {
   property var ctx: null   // the app's state and commands

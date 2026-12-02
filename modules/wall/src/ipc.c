@@ -76,12 +76,15 @@ static int handle(char *cmd, char *out, size_t len) {
       if (!o->wp) continue;
       struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
       char v[32], d[32];
-      static const char *types[] = {"float", "int", "bool", "choice", "bits", "color"};
+      static const char *types[] = {"float", "int", "bool", "choice", "bits", "color", "text"};
       for (int i = 0; i < info->nparams && n + 256 < len; i++) {
         struct lw_param *p = &info->params[i];
         lw_param_format(p, p->value, v);
         lw_param_format(p, p->def, d);
-        n += (size_t)snprintf(out + n, len - n, "%-16s %-9s %-8s default %s", p->name, types[p->type], v, d);
+        if (p->type == LW_P_TEXT)
+          n += (size_t)snprintf(out + n, len - n, "%-16s %-9s \"%s\" default \"%s\"", p->name, types[p->type], p->text[0], p->text[1]);
+        else
+          n += (size_t)snprintf(out + n, len - n, "%-16s %-9s %-8s default %s", p->name, types[p->type], v, d);
         if (p->type == LW_P_CHOICE) {
           n += (size_t)snprintf(out + n, len - n, ", one of:");
           for (int k = 0; k < p->nopt; k++) n += (size_t)snprintf(out + n, len - n, " %d=%s", k, p->options[k]);
@@ -95,8 +98,8 @@ static int handle(char *cmd, char *out, size_t len) {
       for (int i = 0; i < info->npresets && n + 64 < len; i++)
         n += (size_t)snprintf(out + n, len - n, "%s%s", i ? ", " : "presets: ", info->presets[i].name);
       if (info->npresets) n += (size_t)snprintf(out + n, len - n, "\n");
-      n += (size_t)snprintf(out + n, len - n, "@fps %g (default %g), @scale %g (default %g)\n", info->fps, info->def_fps,
-                            info->scale, info->def_scale);
+      n += (size_t)snprintf(out + n, len - n, "@fps %g (default %g), @fps_active %g (default %g), @scale %g (default %g)\n",
+                            info->fps, info->def_fps, info->fps_active, info->def_fps_active, info->scale, info->def_scale);
       break;
     }
     if (!n) n = (size_t)snprintf(out, len, "(no wallpaper running)\n");

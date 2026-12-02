@@ -50,19 +50,34 @@ function formatValue(item) {
   case "choice":
     if (typeof item.value === "string") return item.value
     return (item.options && item.options[item.value] !== undefined) ? String(item.options[item.value]) : String(item.value)
-  case "bits": return bitsLabel(item.value, item.bits)
+  case "bits": return item.options && item.options.length ? bitsNames(item.value, item.options) : bitsLabel(item.value, item.bits)
   case "color": return String(item.value)
   case "text": return String(item.value)
   default: return formatNumber(item, item.value)
   }
 }
 
+// A setting's default in words (the reset's tooltip): "" when it has none
+function formatDefault(item) {
+  if (!item || item["default"] === undefined || item["default"] === null) return ""
+  var d = formatValue(Object.assign({}, item, { value: item["default"] }))
+  return item.type === "choice" || item.type === "bool" ? titleCase(d) : d
+}
+
 function isOn(item) { return item.value === true || item.value === "true" || Number(item.value) > 0 }
 
+// Whether a setting differs from its default (the dot beside it, its reset, its section's
+// count). Numbers by value ("0.30" is 0.3), switches by on or off; a setting written in
+// a config file but equal to its default is not changed. Without a default: what the
+// item says (`changed`).
 function isChanged(item) {
   if (!item) return false
-  if (item.changed !== undefined) return !!item.changed
-  return String(item.value) !== String(item.default)
+  var v = item.value, d = item["default"]
+  if (d === undefined || d === null) return !!item.changed
+  if (item.type === "bool") return isOn({ value: v }) !== isOn({ value: d })
+  var a = Number(v), b = Number(d)
+  if (String(v).trim() !== "" && String(d).trim() !== "" && isFinite(a) && isFinite(b)) return Math.abs(a - b) > 1e-9
+  return String(v) !== String(d)
 }
 
 function hasBit(mask, n) { return ((Math.round(Number(mask) || 0) >> n) & 1) === 1 }
@@ -74,6 +89,13 @@ function bitsLabel(mask, bits) {
   var out = ""
   for (var i = 0; i < (bits || 9); i++) if (hasBit(mask, i)) out += String(i)
   return out === "" ? "none" : out
+}
+
+// the names of the bits that are on, for a bits setting with named options ("switch, theme")
+function bitsNames(mask, options) {
+  var on = []
+  for (var i = 0; i < options.length; i++) if (hasBit(mask, i)) on.push(String(options[i]))
+  return on.length === 0 ? "none" : on.join(", ")
 }
 
 function choiceIndex(item) {
@@ -95,7 +117,111 @@ function choiceValue(item) {
   return i >= 0 && i < opts.length ? String(opts[i]) : ""
 }
 
-function titleCase(s) { return s.length ? s.charAt(0).toUpperCase() + s.slice(1) : s }
+// an option's label: its first letter up, or all of it for an acronym (CRT, not Crt)
+var ACRONYMS = { crt: 1, vhs: 1, ascii: 1, cmyk: 1, rgb: 1, hdr: 1, fps: 1, cpu: 1, gpu: 1, ui: 1, lcd: 1, led: 1, hsv: 1 }
+function titleCase(s) {
+  if (ACRONYMS[s.toLowerCase()]) return s.toUpperCase()
+  return s.length ? s.charAt(0).toUpperCase() + s.slice(1) : s
+}
+
+// A wallpaper setting's `when` against the others' values: conditions joined by "&", each
+// "name=a|b", "name!=a|b", "name" (on: a choice past its first option, or not zero) or
+// "!name" (off). A condition naming no setting, or one that does not parse, holds. The
+// engine reads the same syntax for passes (wallpaper.c when_holds).
+function paramShown(item, params) {
+  var w = String(item && item.when || "").trim()
+  if (w === "") return true
+  return w.split("&").every(function(part) { return whenOne(part.trim(), params) })
+}
+function whenOne(w, params) {
+  if (w === "") return true
+  var m = w.match(/^(!?)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:(!=|=)(.*))?$/)
+  if (!m) return true
+  var p = null
+  for (var i = 0; i < (params || []).length; i++) if (params[i].name === m[2]) { p = params[i]; break }
+  if (!p) return true
+  if (!m[3]) {
+    var on = p.type === "choice" ? choiceIndex(p) > 0 : Number(p.value) !== 0
+    return m[1] ? !on : on
+  }
+  // choices by option name; numbers as numbers, an alternative counting only if all of it is
+  // one (the engine's when_holds does the same)
+  var alts = m[4].split("|").map(function(x) { return x.trim() })
+  var hit = p.type === "choice"
+    ? alts.indexOf(choiceValue(p)) >= 0
+    : alts.some(function(x) { return x !== "" && isFinite(Number(x)) && Math.abs(Number(x) - Number(p.value)) < 1e-4 })
+  return (m[3] === "=") === hit
+}
+
+// Settings by their `group`, in the order the groups first appear; settings without one first.
+// Whether a setting answers a search: every word of it in its label, name, description,
+// group or an option (any case)
+function paramMatches(item, query) {
+  var words = String(query || "").toLowerCase().split(/\s+/).filter(function(w) { return w !== "" })
+  if (!item || words.length === 0) return true
+  var hay = [item.label, item.name, item.description, item.group].concat(item.options || [])
+    .map(function(x) { return String(x === undefined || x === null ? "" : x) }).join(" ").toLowerCase()
+  return words.every(function(w) { return hay.indexOf(w) >= 0 })
+}
+
+// A setting's `when` in words, with the other settings' labels, for one it hides: words holds
+// the phrases ({on: "%1 is on", off: "%1 is off", is: "%1 is %2", not: "%1 is not %2", or: " or ",
+// and: ", "}). "" when it has none.
+function whenText(item, params, words) {
+  var w = String(item && item.when || "").trim()
+  if (w === "") return ""
+  var out = []
+  w.split("&").forEach(function(part) {
+    var m = part.trim().match(/^(!?)\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:(!=|=)(.*))?$/)
+    if (!m) return
+    var p = null
+    for (var i = 0; i < (params || []).length; i++) if (params[i].name === m[2]) { p = params[i]; break }
+    if (!p) return
+    var label = String(p.label || p.name)
+    if (!m[3]) { out.push((m[1] ? words.off : words.on).replace("%1", label)); return }
+    var vals = m[4].split("|").map(function(v) { return titleCase(v.trim()) }).join(words.or)
+    out.push((m[3] === "!=" ? words.not : words.is).replace("%1", label).replace("%2", vals))
+  })
+  return out.join(words.and)
+}
+
+// Which of a wallpaper's sections are open: those remembered (a list of names, those still
+// among its sections), or, for a wallpaper never opened, its first
+function openSections(stored, sections) {
+  if (!Array.isArray(stored)) return sections.length > 0 ? [sections[0]] : []
+  return stored.filter(function(s) { return sections.indexOf(s) >= 0 })
+}
+// a list of open sections with one opened or closed (a new list; the others keep their order)
+function setOpen(list, name, open) {
+  var out = (list || []).filter(function(s) { return s !== name })
+  if (open) out.push(name)
+  return out
+}
+
+// A wallpaper's own engine settings, as rows of its Performance section: its frame rate, its
+// rate while something moves (when the engine knows it), its resolution. tr: the app's strings.
+function wallPerfItems(wp, tr) {
+  if (!wp) return []
+  var items = [{ name: "@fps", type: "int", label: tr("fps"), min: 0, max: 240, step: 1, value: wp.fps, default: wp.fps_default,
+                 description: wp.fps <= 0 ? tr("fpsStatic") : tr("fpsCap") }]
+  if (wp.fps_active !== undefined)
+    items.push({ name: "@fps_active", type: "int", label: tr("fpsActive"), min: 0, max: 240, step: 1, value: wp.fps_active,
+                 default: wp.fps_active_default, description: wp.fps_active > wp.fps ? tr("fpsActiveHint") : tr("fpsActiveOff") })
+  items.push({ name: "@scale", type: "float", label: tr("scale"), min: 0.1, max: 1, step: 0.05, value: wp.scale, default: wp.scale_default })
+  return items
+}
+
+function paramGroups(params) {
+  var order = [], by = {}
+  for (var i = 0; i < (params || []).length; i++) {
+    var g = String(params[i].group || "")
+    if (!(g in by)) { by[g] = []; order.push(g) }
+    by[g].push(params[i])
+  }
+  var first = order.indexOf("")
+  if (first > 0) { order.splice(first, 1); order.unshift("") }        // the ungrouped first, the rest as they came
+  return order.map(function(g) { return { group: g, items: by[g] } })
+}
 
 function groupConfig(config) {
   var groups = []
@@ -121,6 +247,21 @@ function normalizeHex(text) {
 // Names that reach the command line must look like identifiers or presets.
 var SAFE = /^[A-Za-z0-9@#._&' -]{1,64}$/
 function safeArg(s) { return SAFE.test(String(s)) }
+
+// A path for a setting that names a file (an image): absolute or from home (~/), no control
+// characters, no "..", at most 127 bytes (what the engine keeps)
+var PATH = /^(\/|~\/)[^\u0000-\u001f\u007f]+$/
+function safePath(s) {
+  s = String(s)
+  if (!PATH.test(s) || s.indexOf("/../") >= 0 || /\/\.\.$/.test(s)) return false
+  try { return unescape(encodeURIComponent(s)).length <= 127 } catch (e) { return false }
+}
+// a dropped or chosen file's URL as a path ("file:///a%20b.png" -> "/a b.png"); "" if not a local file
+function fileUrlPath(u) {
+  u = String(u || "")
+  if (u.indexOf("file://") === 0) { try { return decodeURIComponent(u.slice(7).replace(/^localhost/, "")) } catch (e) { return "" } }
+  return u.charAt(0) === "/" ? u : ""
+}
 
 // A number typed into a setting's value box: accepts a comma as the decimal
 // point, rounds integers, clamps into the setting's range. null if it is not a number.
@@ -215,6 +356,54 @@ function parseMotion(text) {
   }
 }
 
+// A local file's path from its file:// URL (Qt.resolvedUrl gives URLs), without a trailing slash.
+function localPath(url) {
+  var s = String(url || "")
+  if (s.indexOf("file://") === 0) s = s.slice(7)
+  try { s = decodeURIComponent(s) } catch (e) {}
+  return s.length > 1 ? s.replace(/\/+$/, "") : s
+}
+
+// An option schema (modules/bar/schema.json, modules/motion/schema.json), read from the
+// plugin's own files. Anything but a whole one is an empty schema: no options, no presets.
+function emptySchema() { return { version: 1, groups: [], options: [], presets: {} } }
+
+function parseSchema(text) {
+  text = String(text || "")
+  try {
+    var s = text.length > 0 && text.length < MAX_SHELL ? JSON.parse(text) : null
+    if (!s || typeof s !== "object" || !Array.isArray(s.options)) return emptySchema()
+    if (!Array.isArray(s.groups)) s.groups = []
+    if (!s.presets || typeof s.presets !== "object" || Array.isArray(s.presets)) s.presets = {}
+    delete s["//"]
+    return s
+  } catch (e) {
+    return emptySchema()
+  }
+}
+
+// `kinetic setup status --json`: whether Kinetic is set up from this plugin's files.
+// Anything unreadable counts as not known yet ({}), which the app treats as set up.
+var SETUP_STATES = ["ready", "needed", "outdated", "running", "failed"]
+function parseSetup(text) {
+  text = String(text || "")
+  try {
+    var s = text.length > 0 && text.length < MAX_SHELL ? JSON.parse(text) : null
+    if (!s || typeof s !== "object" || SETUP_STATES.indexOf(s.state) < 0) return {}
+    return {
+      state: s.state, installed: s.installed === true,
+      version: typeof s.version === "string" ? s.version : "",
+      installedVersion: typeof s.installedVersion === "string" ? s.installedVersion : "",
+      previous: typeof s.previous === "string" ? s.previous : "",
+      step: typeof s.step === "string" ? s.step : "",
+      error: typeof s.error === "string" ? s.error : "",
+      log: typeof s.log === "string" ? s.log : ""
+    }
+  } catch (e) {
+    return {}
+  }
+}
+
 // The command queue with one more command. A newer value for a setting that is still
 // waiting (`set`, `param` or `config` with its key) takes the older one's place, so a
 // slider drag never piles up stale values. Returns a new array.
@@ -235,8 +424,11 @@ function isSpecial(item) { return !!item && item.special !== undefined && item.v
 if (typeof module !== "undefined") module.exports = {
   parseShell: parseShell, parsePresets: parsePresets, parseMotion: parseMotion, presetId: presetId, isSpecial: isSpecial,
   parseDescribe: parseDescribe, decimalsFor: decimalsFor, stepFor: stepFor, formatValue: formatValue,
-  formatNumber: formatNumber, isOn: isOn, isChanged: isChanged, hasBit: hasBit, toggleBit: toggleBit,
-  bitsLabel: bitsLabel, choiceIndex: choiceIndex, choiceOptions: choiceOptions, choiceValue: choiceValue,
-  groupConfig: groupConfig, normalizeHex: normalizeHex, safeArg: safeArg, stateLabel: stateLabel,
-  filterLibrary: filterLibrary, parseNumberInput: parseNumberInput, enqueue: enqueue
+  formatNumber: formatNumber, formatDefault: formatDefault, isOn: isOn, isChanged: isChanged, hasBit: hasBit, toggleBit: toggleBit,
+  bitsLabel: bitsLabel, bitsNames: bitsNames, choiceIndex: choiceIndex, choiceOptions: choiceOptions, choiceValue: choiceValue,
+  groupConfig: groupConfig, normalizeHex: normalizeHex, safeArg: safeArg, safePath: safePath, fileUrlPath: fileUrlPath, stateLabel: stateLabel,
+  filterLibrary: filterLibrary, parseNumberInput: parseNumberInput, enqueue: enqueue,
+  localPath: localPath, emptySchema: emptySchema, parseSchema: parseSchema, parseSetup: parseSetup,
+  paramShown: paramShown, paramGroups: paramGroups, titleCase: titleCase, paramMatches: paramMatches, whenText: whenText,
+  wallPerfItems: wallPerfItems, openSections: openSections, setOpen: setOpen
 }

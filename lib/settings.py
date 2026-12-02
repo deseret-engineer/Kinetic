@@ -15,7 +15,7 @@ import re
 import sys
 
 CONFIG = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"), "kinetic", "settings.json")
-# what install.sh recorded about where this install came from (remote, branch, commit)
+# what setup recorded about where Kinetic came from (remote, branch, commit)
 INSTALLED = os.path.join(os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "kinetic", "install.json")
 BRANCH = re.compile(r"^(?!-)(?!.*\.\.)[A-Za-z0-9._/-]{1,100}(?<![./])$")
 
@@ -77,11 +77,22 @@ def installed():
         return {}
 
 
+def checkout_branch():
+    """The branch the plugin's folder has checked out, when it is a git checkout."""
+    home = os.environ.get("KINETIC_HOME") or os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    try:
+        with open(os.path.join(home, ".git", "HEAD"), encoding="utf-8") as f:
+            head = f.read().strip()
+    except OSError:
+        return None
+    return head[len("ref: refs/heads/"):] if head.startswith("ref: refs/heads/") else None
+
+
 def default(key):
-    if key == "updateBranch":  # where this install came from, if that was a branch
-        b = installed().get("branch")
-        if isinstance(b, str) and BRANCH.match(b) and b != "HEAD":
-            return b
+    if key == "updateBranch":  # where Kinetic came from, if that was a branch
+        for b in (checkout_branch(), installed().get("branch")):
+            if isinstance(b, str) and BRANCH.match(b) and b != "HEAD":
+                return b
     return SCHEMA[key]["default"]
 
 

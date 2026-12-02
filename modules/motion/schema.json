@@ -19,7 +19,7 @@
       "description": "Slide sideways or vertically, slide while fading, just fade, or switch instantly"
     },
     {
-      "key": "workspaceMs", "group": "Workspaces", "type": "int", "default": 450, "min": 100, "max": 2000, "step": 10,
+      "key": "workspaceMs", "group": "Workspaces", "type": "int", "default": 200, "min": 100, "max": 2000, "step": 10,
       "label": "Switch duration (ms)", "description": "Springs set their own pace"
     },
     {
@@ -36,12 +36,12 @@
       "label": "Wrap around", "description": "Going past the last workspace slides on to the first"
     },
     {
-      "key": "passThrough", "group": "Workspaces", "type": "bool", "default": false,
+      "key": "passThrough", "group": "Workspaces", "type": "bool", "default": true,
       "label": "Pass through",
       "description": "Super + 5 from workspace 1 slides past 2, 3 and 4 on one curve, the wallpaper with them. Slides only"
     },
     {
-      "key": "passSameTime", "group": "Workspaces", "type": "bool", "default": false,
+      "key": "passSameTime", "group": "Workspaces", "type": "bool", "default": true,
       "label": "Same time for every switch",
       "description": "Pass through: 1 to 5 takes as long as 1 to 2"
     },
@@ -50,7 +50,7 @@
       "label": "Time per workspace passed (ms)", "description": "Pass through: added for each workspace beyond the first, unless every switch takes the same time"
     },
     {
-      "key": "parallax", "group": "Wallpaper", "type": "float", "default": 0.25, "min": 0, "max": 0.5, "step": 0.001,
+      "key": "parallax", "group": "Wallpaper", "type": "float", "default": 0.01, "min": 0, "max": 0.5, "step": 0.001,
       "label": "Parallax",
       "description": "How far a live wallpaper moves per workspace, in screens, while windows move a whole one (0.01 is about 19 px at 1920 px). Layered wallpapers move each layer by its depth; 0 holds them still"
     },

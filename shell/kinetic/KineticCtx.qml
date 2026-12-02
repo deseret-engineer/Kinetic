@@ -4,8 +4,7 @@ import Quickshell.Io
 import qs.Commons
 import qs.Commons as Commons
 import "Model.js" as Model
-import "schema.js" as Schema
-import "KineticEnv.js" as KineticEnv
+import "../../lib/schema.js" as Schema
 
 // What every Kinetic page works with (`ctx`): the data, read from the CLIs and
 // the config files as they change, and the commands, which all go through the
@@ -20,6 +19,7 @@ Item {
   property bool live: false          // the host shows a page with live engine numbers (fps, GPU)
   property string tab: "wallpaper"   // the page showing; pages may move it (the library, after a pick)
   property string query: ""          // the library's search text
+  property string settingsQuery: ""  // the app's search of every setting (SearchPage)
   property Item searchField: null
   property Item scrollArea: null     // the host's ScrollView, which the wheel over a slider scrolls
   property Item focusItem: null      // what takes the keys back after a dialog or field
@@ -27,6 +27,40 @@ Item {
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
   function tr(key) { return strings.t(key) }
+
+  // ---------- where things are ----------
+  // Kinetic runs from its plugin's folder (two up from here), and `kinetic setup` puts the
+  // engine in ~/.local/bin. Nothing here is generated, so the plugin loads straight from a
+  // clone, before it is set up.
+  readonly property string home: Model.localPath(Qt.resolvedUrl("../.."))
+  readonly property string userHome: Quickshell.env("HOME")
+  readonly property string cli: home + "/kinetic"
+  readonly property string wallBin: userHome + "/.local/bin/kinetic-wall"
+  readonly property string configDir: (Quickshell.env("XDG_CONFIG_HOME") || userHome + "/.config") + "/kinetic"
+  readonly property string stateDir: (Quickshell.env("XDG_STATE_HOME") || userHome + "/.local/state") + "/kinetic"
+  readonly property string dataDir: (Quickshell.env("XDG_DATA_HOME") || userHome + "/.local/share") + "/kinetic"
+
+  // The bar's and motion's options, from their schemas in the plugin's own files
+  property var barSchema: Model.emptySchema()
+  property var motionSchema: Model.emptySchema()
+
+  // ---------- setup ----------
+  // `kinetic setup status --json`: whether what Kinetic runs outside its plugin (the engine,
+  // the Hyprland plugin, the pill bar) is set up from these files. Until it answers, it
+  // counts as set up, so nothing flashes.
+  property var setup: ({})
+  readonly property bool setUp: setup.installed !== false
+  readonly property bool setupRunning: setup.state === "running" || setupRunProc.running
+  readonly property bool setupFailed: setup.state === "failed" && !setupRunning
+  property bool setupAgain: false
+  function refreshSetup() { if (setupProc.running) setupAgain = true; else setupProc.running = true }
+  // In a user unit of its own: setup outlives a reload of this plugin. --wait: this hears
+  // when it ends even if setup.json did not exist to be watched yet.
+  function runSetup() {
+    if (setupRunning) return
+    setupRunProc.running = true
+    setup = Object.assign({}, setup, { state: "running", step: "" })
+  }
 
   // ---------- data ----------
   property var info: null          // parsed `kinetic-wall describe`
@@ -38,10 +72,10 @@ Item {
   readonly property bool engineShowing: !!info && (info.enabled || !!info.still)
 
   property var shellCfg: Model.parseShell("")  // bar id, background, raw pill options
-  readonly property var barRows: shellCfg ? Schema.items(shellCfg.pill, KineticEnv.SCHEMA) : []
-  readonly property var barGroups: Schema.groups(barRows, KineticEnv.SCHEMA)
-  readonly property var barPresets: Object.keys(KineticEnv.SCHEMA.presets)
-  readonly property var pillNow: shellCfg ? Schema.normalize(shellCfg.pill, KineticEnv.SCHEMA) : ({})
+  readonly property var barRows: shellCfg ? Schema.items(shellCfg.pill, barSchema) : []
+  readonly property var barGroups: Schema.groups(barRows, barSchema)
+  readonly property var barPresets: Object.keys(barSchema.presets)
+  readonly property var pillNow: shellCfg ? Schema.normalize(shellCfg.pill, barSchema) : ({})
   readonly property bool kineticBar: !!shellCfg && shellCfg.id === "kinetic.bar"
   readonly property bool pillOn: kineticBar && shellCfg.background === "pill"
   // Who draws the glass behind the pill right now; mirrors the bar's own rule.
@@ -51,11 +85,19 @@ Item {
 
   // Motion: ~/.config/kinetic/motion.json ({enabled, options}), listed against its schema.
   property var motionCfg: ({ enabled: false, options: {} })
-  readonly property var motionGroups: Schema.groups(Schema.items(motionCfg.options, KineticEnv.MOTION_SCHEMA), KineticEnv.MOTION_SCHEMA)
-  readonly property var motionPresets: Object.keys(KineticEnv.MOTION_SCHEMA.presets)
+  readonly property var motionGroups: Schema.groups(Schema.items(motionCfg.options, motionSchema), motionSchema)
+  readonly property var motionPresets: Object.keys(motionSchema.presets)
 
   property var presets: []
   property string currentPreset: ""
+
+  // The sections of a wallpaper's settings that are open (WallPage), by wallpaper id: a list
+  // of their names; kept while the shell runs, so the panel and the app open as they were
+  // left. A wallpaper never opened shows its first. wallQuery: that page's own search.
+  property var wallSections: ({})
+  property string wallQuery: ""
+  function sectionsOpen(id, sections) { return Model.openSections(wallSections[id], sections) }
+  function setSectionsOpen(id, list) { var o = Object.assign({}, wallSections); o[id] = list; wallSections = o }
 
   // ---------- the app's own settings, and updates ----------
   property var appSettings: []          // `kinetic settings --json`: rows like a module's options
@@ -63,7 +105,7 @@ Item {
   property var branches: []             // the repository's branches (fetched when Settings opens)
   property bool updateChecking: updateCheckProc.running
   readonly property string updateStatus: update.status || ""
-  readonly property string updateLog: KineticEnv.UPDATE_STATE.replace(/update\.json$/, "update.log")
+  readonly property string updateLog: stateDir + "/update.log"
   readonly property bool updateWaiting: ["available", "different", "unknown"].indexOf(updateStatus) >= 0
   function appSetting(key) {
     for (var i = 0; i < appSettings.length; i++) if (appSettings[i].key === key) return appSettings[i]
@@ -77,7 +119,7 @@ Item {
   function applyUpdate() {
     if (updateStatus === "updating") return
     Quickshell.execDetached(["systemd-run", "--user", "--quiet", "--collect", "--unit=kinetic-update",
-                             KineticEnv.KINETIC, "update", "apply", "--yes"])
+                             cli, "update", "apply", "--yes"])
   }
   // When the app opens: once a day at most, if the setting is on (read fresh from its file).
   function maybeCheckUpdates() { autoCheckProc.running = true }
@@ -127,7 +169,7 @@ Item {
   function setModule(id, on, yes) {
     if (!Model.safeArg(id)) return
     var q = queue.slice()
-    q.push({ module: "modules", command: [KineticEnv.KINETIC, id, on ? "enable" : "disable"].concat(yes ? ["--yes"] : []) })
+    q.push({ module: "modules", command: [root.cli, id, on ? "enable" : "disable"].concat(yes ? ["--yes"] : []) })
     queue = q
     pump()
   }
@@ -145,7 +187,7 @@ Item {
     moduleError = ""
     moduleNote = ""
     moduleProc.kind = kind
-    moduleProc.command = [KineticEnv.KINETIC, "module"].concat(args)
+    moduleProc.command = [root.cli, "module"].concat(args)
     moduleProc.running = true
   }
   function inspectModule(source) {
@@ -162,7 +204,7 @@ Item {
   function requestDisable(id) {
     if (!Model.safeArg(id) || planDisableProc.running) return
     planDisableProc.target = id
-    planDisableProc.command = [KineticEnv.KINETIC, "module", "plan-disable", id]
+    planDisableProc.command = [root.cli, "module", "plan-disable", id]
     planDisableProc.running = true
   }
 
@@ -183,7 +225,7 @@ Item {
     wallNote = ""
     wallAddProc.fromDrop = !!fromDrop
     wallAddProc.source = s
-    wallAddProc.command = [KineticEnv.KINETIC, "wall", "add", "--json", "--yes", s]
+    wallAddProc.command = [root.cli, "wall", "add", "--json", "--yes", s]
     wallAddProc.running = true
   }
 
@@ -233,7 +275,7 @@ Item {
   // Starts every part over (`kinetic reload`: the engine, the glass plugin, the shell with
   // the bar and this app). It outlives the shell, which it restarts, so it runs as a user unit.
   function reloadAll() {
-    Quickshell.execDetached(["systemd-run", "--user", "--quiet", "--collect", "--unit=kinetic-reload", KineticEnv.KINETIC, "reload"])
+    Quickshell.execDetached(["systemd-run", "--user", "--quiet", "--collect", "--unit=kinetic-reload", root.cli, "reload"])
   }
   function refocus() { if (focusItem) focusItem.forceActiveFocus() }
 
@@ -249,13 +291,13 @@ Item {
   // The Kinetic app, on one of its modules.
   function openApp(module) {
     if (!Model.safeArg(module)) return
-    Quickshell.execDetached([KineticEnv.KINETIC, "app", module])
+    Quickshell.execDetached([root.cli, "app", module])
   }
 
   // module: "wall" talks to the engine directly; the others go through kinetic.
   function send(module, args) {
     for (var i = 0; i < args.length; i++) if (!Model.safeArg(args[i])) return
-    var cmd = module === "wall" ? [KineticEnv.WALL] : [KineticEnv.KINETIC, module]
+    var cmd = module === "wall" ? [wallBin] : [cli, module]
     queue = Model.enqueue(queue, module, cmd.concat(args), args) // a newer value replaces a waiting one
     pump()
   }
@@ -286,6 +328,15 @@ Item {
 
   function sendAll(cmds) { for (var i = 0; i < cmds.length; i++) send(cmds[i][0], cmds[i][1]) }
 
+  // A wallpaper setting that names a file (an image): its path goes as it is (Model.safePath:
+  // safeArg would refuse any path), the rest as any argument. False when it is not a path.
+  function setPath(key, path) {
+    if (!Model.safeArg(key) || !Model.safePath(path)) return false
+    queue = Model.enqueue(queue, "wall", [wallBin, "param", key, path], ["param", key, path])
+    pump()
+    return true
+  }
+
   function setValue(kind, key, value) {
     if (typeof value === "boolean") value = kind === "bar" || kind === "motion" || kind === "settings" ? (value ? "true" : "false") : (value ? "1" : "0")
     sendAll(commandsFor(kind, key, value))
@@ -315,7 +366,7 @@ Item {
 
   Process {
     id: describeProc
-    command: [KineticEnv.WALL, "describe"]
+    command: [root.wallBin, "describe"]
     stdout: StdioCollector { id: describeOut; waitForEnd: true }
     onExited: function(exitCode) {
       var d = exitCode === 0 ? Model.parseDescribe(describeOut.text) : null
@@ -327,7 +378,7 @@ Item {
 
   Process {
     id: presetsProc
-    command: [KineticEnv.KINETIC, "preset", "list", "--json"]
+    command: [root.cli, "preset", "list", "--json"]
     stdout: StdioCollector { id: presetsOut; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0) root.presets = Model.parsePresets(presetsOut.text)
@@ -384,7 +435,7 @@ Item {
 
   Process {
     id: modulesProc
-    command: [KineticEnv.KINETIC, "modules", "--json"]
+    command: [root.cli, "modules", "--json"]
     stdout: StdioCollector { id: modulesOut; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0)
@@ -418,7 +469,7 @@ Item {
 
   Process {
     id: settingsProc
-    command: [KineticEnv.KINETIC, "settings", "--json"]
+    command: [root.cli, "settings", "--json"]
     stdout: StdioCollector { id: settingsOut; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0) try { var s = JSON.parse(settingsOut.text); if (Array.isArray(s)) root.appSettings = s } catch (e) {}
@@ -428,7 +479,7 @@ Item {
 
   Process {
     id: updateStatusProc
-    command: [KineticEnv.KINETIC, "update", "status", "--json"]
+    command: [root.cli, "update", "status", "--json"]
     stdout: StdioCollector { id: updateStatusOut; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0) try { var u = JSON.parse(updateStatusOut.text); if (u && typeof u === "object") root.update = u } catch (e) {}
@@ -439,13 +490,13 @@ Item {
   // Network: the check writes update.json, which the FileView below picks up.
   Process {
     id: updateCheckProc
-    command: [KineticEnv.KINETIC, "update", "check"]
+    command: [root.cli, "update", "check"]
     onExited: root.refreshUpdate() // also when update.json did not exist to be watched yet
   }
 
   Process {
     id: branchesProc
-    command: [KineticEnv.KINETIC, "update", "branches", "--json"]
+    command: [root.cli, "update", "branches", "--json"]
     stdout: StdioCollector { id: branchesOut; waitForEnd: true }
     onExited: function(exitCode) {
       if (exitCode === 0) try { var b = JSON.parse(branchesOut.text); if (Array.isArray(b)) root.branches = b.filter(Model.safeArg) } catch (e) {}
@@ -457,27 +508,27 @@ Item {
     id: autoCheckProc
     command: ["sh", "-c", "[ \"$(" + "\"$1\" settings get updateCheck)\" = true ] || exit 1; "
               + "last=$(jq -r '.checked // 0' \"$2\" 2>/dev/null || echo 0); [ $(( $(date +%s) - ${last:-0} )) -gt 86400 ]",
-              "kinetic-autocheck", KineticEnv.KINETIC, KineticEnv.UPDATE_STATE]
+              "kinetic-autocheck", root.cli, root.stateDir + "/update.json"]
     onExited: function(exitCode) { if (exitCode === 0) root.checkUpdates() }
   }
 
   // update.json: written by every check and every step of an update, from the app or the terminal
   FileView {
-    path: KineticEnv.UPDATE_STATE
+    path: root.stateDir + "/update.json"
     watchChanges: true
     printErrors: false
     onFileChanged: { reload(); root.refreshUpdate() }
   }
 
   FileView {
-    path: KineticEnv.SETTINGS_CONFIG
+    path: root.configDir + "/settings.json"
     watchChanges: true
     printErrors: false
     onFileChanged: { reload(); root.refreshSettings() }
   }
 
   FileView {
-    path: KineticEnv.MOTION_CONFIG
+    path: root.configDir + "/motion.json"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -486,7 +537,7 @@ Item {
   }
 
   FileView {
-    path: KineticEnv.PRESET_STATE
+    path: root.stateDir + "/preset"
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
@@ -496,10 +547,50 @@ Item {
 
   // The engine changed (on, off, restarted): its signal file says so.
   FileView {
-    path: KineticEnv.WALL_SIGNAL
+    path: root.stateDir + "/signals/wall"
     watchChanges: true
     printErrors: false
     onFileChanged: { reload(); if (root.active) root.refresh() }
+  }
+
+  // the schemas: the plugin's own files (watched, so an edit or update shows at once)
+  FileView {
+    path: root.home + "/modules/bar/schema.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.barSchema = Model.parseSchema(text())
+  }
+  FileView {
+    path: root.home + "/modules/motion/schema.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.motionSchema = Model.parseSchema(text())
+  }
+
+  Process {
+    id: setupProc
+    command: [root.cli, "setup", "status", "--json"]
+    stdout: StdioCollector { id: setupOut; waitForEnd: true }
+    onExited: function(exitCode) {
+      var s = exitCode === 0 ? Model.parseSetup(setupOut.text) : {}
+      if (s.state) root.setup = s
+      if (root.setupAgain) { root.setupAgain = false; running = true }
+    }
+  }
+  Process {
+    id: setupRunProc
+    command: ["systemd-run", "--user", "--quiet", "--collect", "--wait", "--unit=kinetic-setup",
+              root.cli, "setup", "--yes", "--notify"]
+    onExited: { root.refreshSetup(); root.refresh(); root.refreshModules() }
+  }
+  // setup.json: each step of a setup, from the app, an update or the terminal
+  FileView {
+    path: root.stateDir + "/setup.json"
+    watchChanges: true
+    printErrors: false
+    onFileChanged: { reload(); root.refreshSetup() }
   }
 
   Timer { id: flushTimer; interval: 60; onTriggered: root.flush() }
@@ -508,6 +599,7 @@ Item {
   Timer { interval: 2000; repeat: true; running: root.active && root.live; onTriggered: root.refresh() }
 
   onActiveChanged: if (active) {
+    refreshSetup()
     refresh()
     refreshPresets()
     refreshModules()
@@ -515,5 +607,5 @@ Item {
     refreshUpdate()
     Qt.callLater(root.refocus)
   }
-  Component.onCompleted: refresh()
+  Component.onCompleted: { refresh(); refreshSetup() }
 }

@@ -1,0 +1,100 @@
+#!/bin/bash
+# kinetic-wall-weather: the weather now, for wallpapers that follow it live. The engine
+# runs it every 20 minutes while a wallpaper that shows has its clouds or rain on "live",
+# and never otherwise; you can run it yourself to see what wallpapers get.
+#
+# The place is Omarchy's weather location, as Omarchy's weather panel uses it: the one
+# set there (~/.local/state/omarchy/settings/weather.json: coordinates, or a name looked
+# up with Open-Meteo's geocoding), else the one geo.omarchy.org finds for your address.
+# The weather comes from Open-Meteo. Only the coordinates (or the name) are sent.
+#
+# Writes ~/.local/state/kinetic/wall/weather.json and prints it:
+#   {"clouds": 0..1, "rain": 0..1, "thunder": 0 or 1, "code": <WMO weather code>,
+#    "sunrise": <hours>, "sunset": <hours> (local time there), "wind": 0..1 (60 km/h and up: 1),
+#    "temperature": <°C>}
+# and the place it was for in place.json ({"latitude", "longitude"}), from which the engine
+# works out the sun. Exits 1, leaving the last reading alone, when there is no answer.
+#
+# kinetic-wall-weather --place: the place alone (no weather asked for). The engine runs it
+# for a wallpaper that follows the sun while Omarchy's location has no coordinates, at most
+# once a week; until then it uses your time zone's.
+set -euo pipefail
+
+STATE=${XDG_STATE_HOME:-$HOME/.local/state}
+OUT=$STATE/kinetic/wall/weather.json
+LOC=$STATE/omarchy/settings/weather.json
+NUM='^-?[0-9]+([.][0-9]+)?$'
+
+die() { echo "kinetic-wall-weather: $*" >&2; exit 1; }
+# Every request: HTTPS, a time limit, a size limit, and a plain user agent (Open-Meteo
+# answers curl's own with 403 Forbidden).
+get() { curl -fsS --proto '=https' --max-time 10 --max-filesize 1000000 -A kinetic-wall-weather "$1"; }
+
+lat="" lon=""
+if [[ -f $LOC ]]; then
+  lat=$(jq -r '.latitude | numbers' "$LOC" 2>/dev/null || true)
+  lon=$(jq -r '.longitude | numbers' "$LOC" 2>/dev/null || true)
+  if [[ -z $lat || -z $lon ]]; then
+    name=$(jq -r '.name | strings' "$LOC" 2>/dev/null || true)
+    if [[ -n $name ]]; then
+      r=$(get "https://geocoding-api.open-meteo.com/v1/search?count=1&format=json&name=$(jq -rn --arg n "$name" '$n | @uri')") || r=""
+      lat=$(jq -r '.results[0].latitude | numbers' <<<"$r" 2>/dev/null || true)
+      lon=$(jq -r '.results[0].longitude | numbers' <<<"$r" 2>/dev/null || true)
+    fi
+  fi
+fi
+if [[ -z $lat || -z $lon ]]; then
+  r=$(get https://geo.omarchy.org/) || die "no location: geo.omarchy.org did not answer (offline?)"
+  lat=$(jq -r '.latitude | numbers' <<<"$r" 2>/dev/null || true)
+  lon=$(jq -r '.longitude | numbers' <<<"$r" 2>/dev/null || true)
+fi
+[[ $lat =~ $NUM && $lon =~ $NUM ]] || die "no location"
+
+# write atomically: what the engine watches never shows half written
+put() {
+  mkdir -p "$(dirname "$1")"
+  local tmp
+  tmp=$(mktemp "$1.XXXXXX")
+  printf '%s\n' "$2" >"$tmp"
+  mv -f "$tmp" "$1"
+}
+put "$STATE/kinetic/wall/place.json" "$(jq -cn --argjson lat "$lat" --argjson lon "$lon" '{latitude: $lat, longitude: $lon}')"
+if [[ ${1:-} == --place ]]; then
+  cat "$STATE/kinetic/wall/place.json"
+  exit 0
+fi
+
+r=$(get "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&current=cloud_cover,precipitation,weather_code,wind_speed_10m,temperature_2m&daily=sunrise,sunset&timezone=auto&forecast_days=1") \
+  || die "Open-Meteo did not answer"
+
+# WMO weather codes: 45/48 fog, 51-57 drizzle, 61-67 rain, 71-77 and 85-86 snow (drawn as
+# rain), 80-82 showers, 95-99 thunderstorms. The rain is the heavier of what the code says
+# and what fell (4 mm in the hour counts as a downpour).
+json=$(jq -ce '
+  (.daily // {}) as $daily
+  | .current | select(type == "object")
+  | (.weather_code | numbers) as $w
+  | ((.cloud_cover // 0) | numbers) as $c
+  | ((.precipitation // 0) | numbers) as $p
+  | (if $w >= 95 then 0.85
+     elif $w == 65 or $w == 67 or $w == 82 then 1
+     elif $w == 63 or $w == 66 or $w == 81 then 0.65
+     elif $w == 61 or $w == 80 then 0.4
+     elif $w == 55 or $w == 57 then 0.3
+     elif $w == 53 or $w == 56 then 0.22
+     elif $w == 51 then 0.15
+     elif ($w >= 71 and $w <= 77) or $w == 85 or $w == 86 then 0.3
+     else 0 end) as $rain
+  | def unit: if . < 0 then 0 elif . > 1 then 1 else . end | . * 100 | round / 100;
+  def hours: strings | select(test("T[0-9]{2}:[0-9]{2}")) | split("T")[1] | (.[0:2] | tonumber) + (.[3:5] | tonumber) / 60 | . * 100 | round / 100;
+  {clouds: ([$c / 100, (if $w == 45 or $w == 48 then 1 else 0 end)] | max | unit),
+   rain: ([$rain, $p / 4] | max | unit),
+   thunder: (if $w >= 95 then 1 else 0 end),
+   code: $w}
+  + ({sunrise: (($daily.sunrise[0] | hours) // null), sunset: (($daily.sunset[0] | hours) // null),
+      wind: (((.wind_speed_10m | numbers) / 60 | unit) // null), temperature: ((.temperature_2m | numbers) // null)}
+     | with_entries(select(.value != null)))
+  ' <<<"$r" 2>/dev/null) || die "Open-Meteo's answer had no current weather"
+
+put "$OUT" "$json"
+printf '%s\n' "$json"

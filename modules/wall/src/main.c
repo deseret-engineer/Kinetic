@@ -42,7 +42,7 @@ static int daemon_main(void) {
   if (!E.enabled && E.cfg.glass_still && !lw_background_is_video()) E.enabled = E.still = true; /* off, but kept for the glass */
   if (!lw_ipc_init()) return 1;
 
-  struct lw_module *mods[] = {&lw_mod_theme, &lw_mod_power, &lw_mod_shell,
+  struct lw_module *mods[] = {&lw_mod_theme, &lw_mod_power, &lw_mod_shell, &lw_mod_weather,
 #ifdef LW_AUDIO
                               &lw_mod_audio,
 #endif
@@ -162,7 +162,7 @@ static void thumb_one(const char *id, const char *dir, void *data) {
 
 static void bench_one(const char *id, const char *dir, void *data) {
   int *size = data;
-  lw_cmd_bench(id, size[0], size[1], 1.5, 0);
+  lw_cmd_bench(id, size[0], size[1], 1.5, 0, 0, false, false);
 }
 
 static int validate_rc;
@@ -216,7 +216,9 @@ static int usage(FILE *f) {
         "  next | prev | random       Cycle wallpapers\n"
         "  current                    Print the active wallpaper\n"
         "  params                     Show the active wallpaper's parameters and presets\n"
-        "  param <name> <value>       Change a parameter live (remembered per wallpaper)\n"
+        "  param <name> <value>       Change a parameter live (remembered per wallpaper; default: back to its own)\n"
+        "  logo <shape|image|text>    The floating logo (wallpapers that have one): omarchy, ring, heart, star,\n"
+        "                             diamond or bolt; an image file (PNG, JPEG, WebP); or a short text\n"
         "                             @fps and @scale override the wallpaper's own rate and resolution\n"
         "  preset <name>              Apply one of the wallpaper's presets\n"
         "  param-reset                Put the wallpaper's parameters back to their defaults\n"
@@ -241,9 +243,13 @@ static int usage(FILE *f) {
         "  remove <id>                Remove a wallpaper you added   added: list them (kinetic wall only)\n"
         "  new <id>                   Scaffold a wallpaper in ~/.config/kinetic/wallpapers\n"
         "  validate [id|dir]          Compile a wallpaper (all of them if none given)\n"
-        "  thumbnail <id> <out.png> [WxH] [seconds] [--parallax x,y] [--glass <refract> <frost> <dispersion> <x,y,w,h,r;...> [bevel=..,curve=..,sat=..,bright=..,tint=..,spec=..,light=..]]\n"
+        "  thumbnail <id> <out.png> [WxH] [seconds] [--parallax x,y] [--since-switch s] [--glass <refract> <frost> <dispersion> <x,y,w,h,r;...> [bevel=..,curve=..,sat=..,bright=..,tint=..,spec=..,light=..]]\n"
         "  thumbnails [--force]       Render previews into ~/.cache/kinetic/wall/thumbs\n"
-        "  bench [id] [WxH] [scale]   Measure GPU cost per frame, offscreen\n\n"
+        "  bench [id] [WxH] [scale] [--fps N] [--seconds S] [--passes] [--events]\n"
+        "                             Measure GPU cost per frame, offscreen; with --fps, paced as on a\n"
+        "                             display: the GPU's busy share and clock, as nvtop shows them;\n"
+        "                             --passes: then each pass's GPU time; --events: a workspace switch,\n"
+        "                             the pointer moving and a click every 4 s, and each frame's GPU time\n\n"
         "  daemon [-v]                Run the engine (normally started by systemd)\n\n"
         "Kinetic integration (sent by the bar and the motion module):\n"
         "  lens <output> ...          Glass behind the bar's capsules\n"
@@ -291,6 +297,15 @@ int main(int argc, char **argv) {
         argc -= 2;
         break;
       }
+    /* --since-switch <seconds>: a switch to workspace 2 came that long before the picture (to see what a
+     * wallpaper does on a switch: its transition, its active_after passes) */
+    for (int i = 4; i + 1 < argc; i++)
+      if (!strcmp(argv[i], "--since-switch")) {
+        lw_thumb_switch = strtof(argv[i + 1], NULL);
+        for (int k = i; k + 2 <= argc; k++) argv[k] = argv[k + 2];
+        argc -= 2;
+        break;
+      }
     /* --glass <refract> <frost> <dispersion> <x,y,w,h,r;...> [bevel=..,curve=..,...]: preview the bar glass on it */
     for (int i = 4; i + 4 < argc; i++)
       if (!strcmp(argv[i], "--glass")) {
@@ -317,16 +332,25 @@ int main(int argc, char **argv) {
   if (!strcmp(c, "bench")) {
     int size[2] = {1920, 1200};
     const char *id = NULL;
-    float scale = 0;
+    float scale = 0, fps = 0, seconds = 3;
+    bool passes = false, events = false;
     for (int i = 2; i < argc; i++) {
-      if (strchr(argv[i], 'x') && argv[i][0] >= '0' && argv[i][0] <= '9')
+      if (!strcmp(argv[i], "--passes"))
+        passes = true;
+      else if (!strcmp(argv[i], "--events"))
+        events = true;
+      else if (!strcmp(argv[i], "--fps") && i + 1 < argc)
+        fps = strtof(argv[++i], NULL), seconds = 8;
+      else if (!strcmp(argv[i], "--seconds") && i + 1 < argc)
+        seconds = strtod(argv[++i], NULL);
+      else if (strchr(argv[i], 'x') && argv[i][0] >= '0' && argv[i][0] <= '9')
         parse_size(argv[i], &size[0], &size[1]);
       else if ((argv[i][0] >= '0' && argv[i][0] <= '9') || argv[i][0] == '.')
         scale = strtof(argv[i], NULL);
       else
         id = argv[i];
     }
-    if (id) return lw_cmd_bench(id, size[0], size[1], 3, scale);
+    if (id) return lw_cmd_bench(id, size[0], size[1], seconds, scale, fps, passes, events);
     lw_wallpaper_each(bench_one, size);
     return 0;
   }
@@ -357,6 +381,41 @@ int main(int argc, char **argv) {
     char cmd[128];
     snprintf(cmd, sizeof cmd, "config\x1f" "fps_monitor\x1f%s", v);
     return lw_ipc_client(cmd, false);
+  }
+  if (!strcmp(c, "logo") && argc > 2) { /* kinetic wall logo <shape|image|text>: the floating logo's settings */
+    const char *v = argv[2];
+    static const char *shapes[] = {"omarchy", "ring", "heart", "star", "diamond", "bolt"};
+    char cmd[LW_PATH + 64], abs[LW_PATH];
+    for (size_t i = 0; i < sizeof shapes / sizeof shapes[0]; i++)
+      if (!strcasecmp(v, shapes[i])) {
+        snprintf(cmd, sizeof cmd, "param\x1flogo\x1f%s", shapes[i]);
+        return lw_ipc_client(cmd, false);
+      }
+    int rc;
+    if (access(v, R_OK) == 0 && realpath(v, abs)) {
+      int w = 0, h = 0;
+      uint8_t *px = lw_image_load(abs, &w, &h);
+      if (!px) {
+        fprintf(stderr, "error: %s is not an image Kinetic reads (PNG, JPEG or WebP)\n", abs);
+        return 1;
+      }
+      free(px);
+      snprintf(cmd, sizeof cmd, "param\x1flogoImage\x1f%s", abs);
+      if ((rc = lw_ipc_client(cmd, true))) return lw_ipc_client(cmd, false);
+      return lw_ipc_client("param\x1flogo\x1fimage", false);
+    }
+    /* what looks like a file (a path, or an image's name) but is not one there: refused, not
+     * taken for text */
+    const char *dot = strrchr(v, '.');
+    bool imageish = dot && (!strcasecmp(dot, ".png") || !strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg") ||
+                            !strcasecmp(dot, ".webp") || !strcasecmp(dot, ".svg"));
+    if (strchr(v, '/') || imageish) {
+      fprintf(stderr, "error: %s: %s\n", v, access(v, F_OK) ? "no such file" : "cannot be read");
+      return 1;
+    }
+    snprintf(cmd, sizeof cmd, "param\x1flogoText\x1f%s", v);
+    if ((rc = lw_ipc_client(cmd, true))) return lw_ipc_client(cmd, false);
+    return lw_ipc_client("param\x1flogo\x1ftext", false);
   }
   /* everything else goes to the daemon */
   char cmd[4096]; /* the daemon reads as much (a lens line with 16 capsules is about 650 bytes) */

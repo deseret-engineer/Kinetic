@@ -31,45 +31,15 @@ Column {
     return out
   }
 
-  component PlainText: Text {
-    textFormat: Text.PlainText
-    color: page.ctx.fg
-    font.family: page.ctx.fontFamily
-    font.pixelSize: Style.font.body
-    elide: Text.ElideNone
-    wrapMode: Text.Wrap
-  }
 
   // ---------- on / off ----------
-  Item {
-    width: parent.width
-    implicitHeight: Math.max(master.implicitHeight, masterText.implicitHeight)
-    Column {
-      id: masterText
-      anchors.left: parent.left
-      anchors.right: master.left
-      anchors.rightMargin: Style.space(12)
-      anchors.verticalCenter: parent.verticalCenter
-      spacing: Style.space(2)
-      PlainText { width: parent.width; text: page.ctx.tr("glass.master"); font.bold: true }
-      PlainText {
-        width: parent.width
-        text: page.ctx.tr(page.ctx.glassOn ? "glass.masterOn" : "glass.masterOff")
-        opacity: 0.6
-        font.pixelSize: Style.font.caption
-      }
-    }
-    ToggleSwitch {
-      id: master
-      anchors.right: parent.right
-      anchors.verticalCenter: parent.verticalCenter
-      checked: page.ctx.glassOn
-      foreground: page.ctx.fg
-      onToggled: page.ctx.setGlass(!checked)
-    }
+  MasterSwitch {
+    ctx: page.ctx
+    title: page.ctx.tr("glass.master")
+    about: page.ctx.tr("glass.about") + (page.ctx.glassOn ? "" : "\n" + page.ctx.tr("glass.masterOff"))
+    checked: page.ctx.glassOn
+    onToggled: page.ctx.setGlass(!page.ctx.glassOn)
   }
-
-  PlainText { width: parent.width; text: page.ctx.tr("glass.about"); opacity: 0.7; font.pixelSize: Style.font.bodySmall }
 
   Column {
     width: parent.width
@@ -77,71 +47,50 @@ Column {
     visible: page.ctx.glassOn
 
     // ---------- one look for the bar and the windows ----------
-    PanelSectionHeader { text: page.ctx.tr("glass.look"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-    PlainText { width: parent.width; text: page.ctx.tr("glass.lookAbout"); opacity: 0.6; font.pixelSize: Style.font.caption }
-    Repeater {
-      model: page.engineItems(page.lookKeys)
-      delegate: SettingRow {
-        required property var modelData
-        ctx: page.ctx
-        item: modelData
-        kind: "glass"
-      }
+    SettingsCard {
+      ctx: page.ctx
+      title: page.ctx.tr("glass.look")
+      about: page.ctx.tr("glass.lookAbout")
+      items: page.engineItems(page.lookKeys)
+      kind: "glass"
     }
 
     // ---------- the bar ----------
-    PanelSectionHeader { text: page.ctx.tr("glass.bar"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-    PlainText {
-      width: parent.width
-      text: page.ctx.pillOn ? page.ctx.tr("bar.glass." + page.ctx.glassNow) : page.ctx.tr("glass.barOff")
-      opacity: 0.6
-      font.pixelSize: Style.font.caption
-    }
-    Button {
-      visible: !page.ctx.pillOn
-      text: page.ctx.tr("glass.toBar")
-      bordered: true
-      foreground: page.ctx.fg
-      fontFamily: page.ctx.fontFamily
-      onClicked: page.ctx.tab = "bar"
-    }
-    Repeater {
-      model: page.ctx.pillOn ? page.barItems(["glass", "bevel", "blurThreshold"]) : []
-      delegate: SettingRow {
-        required property var modelData
-        ctx: page.ctx
-        item: modelData
-        kind: "bar"
+    SettingsCard {
+      ctx: page.ctx
+      title: page.ctx.tr("glass.bar")
+      about: page.ctx.pillOn ? page.ctx.tr("bar.glass." + page.ctx.glassNow) : page.ctx.tr("glass.barOff")
+      items: page.ctx.pillOn ? page.barItems(["glass", "bevel", "blurThreshold"]) : []
+      kind: "bar"
+      Button {
+        visible: !page.ctx.pillOn
+        text: page.ctx.tr("glass.toBar")
+        bordered: true
+        foreground: page.ctx.fg
+        fontFamily: page.ctx.fontFamily
+        onClicked: page.ctx.tab = "bar"
       }
     }
 
     // ---------- windows ----------
-    PanelSectionHeader { text: page.ctx.tr("glass.windows"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-    PlainText { width: parent.width; text: page.ctx.tr("glass.transparent"); opacity: 0.6; font.pixelSize: Style.font.caption }
-    Repeater {
+    SettingsCard {
+      ctx: page.ctx
+      title: page.ctx.tr("glass.windows")
+      about: page.ctx.tr("glass.transparent")
       // the apps list matters only for see-through windows
-      model: page.engineItems(page.ctx.windowGlass === "see-through"
+      items: page.engineItems(page.ctx.windowGlass === "see-through"
                               ? ["window_glass", "window_glass_apps", "window_opacity", "window_clear_terminals", "window_bevel", "window_tint", "window_hypr_blur"]
                               : ["window_glass", "window_opacity", "window_clear_terminals", "window_bevel", "window_tint", "window_hypr_blur"])
-                        .concat(page.engineItems(["glass_tint_color"])) // the bar's glass has it too
-      delegate: SettingRow {
-        required property var modelData
-        ctx: page.ctx
-        item: modelData
-        kind: "config"
-      }
+               .concat(page.engineItems(["glass_tint_color"])) // the bar's glass has it too
+      kind: "config"
     }
 
     // ---------- the background ----------
-    PanelSectionHeader { text: page.ctx.tr("glass.background"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-    Repeater {
-      model: page.engineItems(["glass_still"])
-      delegate: SettingRow {
-        required property var modelData
-        ctx: page.ctx
-        item: modelData
-        kind: "config"
-      }
+    SettingsCard {
+      ctx: page.ctx
+      title: page.ctx.tr("glass.background")
+      items: page.engineItems(["glass_still"])
+      kind: "config"
     }
   }
 }

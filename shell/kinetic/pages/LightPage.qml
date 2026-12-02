@@ -29,21 +29,13 @@ Column {
 
   Repeater {
     model: page.groups
-    delegate: Column {
+    delegate: SettingsCard {
       required property var modelData
-      width: page.width
-      spacing: Style.space(10)
-      visible: page.items(modelData.keys).length > 0
-      PanelSectionHeader { text: page.ctx.tr(modelData.title); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-      Repeater {
-        model: page.items(modelData.keys)
-        delegate: SettingRow {
-          required property var modelData
-          ctx: page.ctx
-          item: modelData
-          kind: "config"
-        }
-      }
+      visible: items.length > 0
+      ctx: page.ctx
+      title: page.ctx.tr(modelData.title)
+      items: page.items(modelData.keys)
+      kind: "config"
     }
   }
 }

@@ -12,7 +12,7 @@ import "pages"
 // presets, the engine) is in the Kinetic app, which the gear button opens.
 Panel {
   id: root
-  moduleName: "kinetic"
+  moduleName: "deseret-engineer.kinetic"   // the plugin's id (manifest.json)
   ipcTarget: "kinetic"
 
   KineticCtx {
@@ -104,9 +104,30 @@ Panel {
         anchors.top: parent.top
         spacing: Style.space(10)
 
-        WallHero { width: parent.width; ctx: kinetic; openApp: true }
+        // Not set up yet: the app's Setup page says what setup does and asks
+        Column {
+          width: parent.width
+          spacing: Style.space(10)
+          visible: !kinetic.setUp
+          PlainText {
+            width: parent.width
+            text: kinetic.tr("setup.panel")
+            wrapMode: Text.Wrap
+            elide: Text.ElideNone
+          }
+          Button {
+            text: kinetic.tr("setup.open")
+            bordered: true
+            foreground: kinetic.accent
+            fontFamily: kinetic.fontFamily
+            onClicked: { root.close(); kinetic.openApp("setup") }
+          }
+        }
+
+        WallHero { width: parent.width; ctx: kinetic; openApp: true; visible: kinetic.setUp }
 
         ButtonGroup {
+          visible: kinetic.setUp
           options: root.tabOptions
           value: kinetic.tab
           foreground: kinetic.fg
@@ -137,6 +158,7 @@ Panel {
 
       ScrollView {
         id: scroll
+        visible: kinetic.setUp
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: top.bottom

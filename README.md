@@ -6,7 +6,7 @@
 
 Live wallpapers, rendered glass and fluid motion, as modules you can switch off, swap out or build on.
 
-![Version 0.1.3-dev](https://img.shields.io/badge/version-0.1.3--dev-5b8def)
+![Version 0.2.0-dev](https://img.shields.io/badge/version-0.2.0--dev-5b8def)
 ![Status: early development](https://img.shields.io/badge/status-early%20development-e5a50a)
 ![License MIT](https://img.shields.io/badge/license-MIT-3fb68b)
 ![Hyprland 0.56](https://img.shields.io/badge/Hyprland-0.56-58e1ff)
@@ -17,7 +17,8 @@ Live wallpapers, rendered glass and fluid motion, as modules you can switch off,
 > [!WARNING]
 > **Kinetic is in early development.** Expect bugs and breaking changes. Part
 > of it runs inside Hyprland as a plugin, so a bug there can crash your
-> session. Try it on a setup you can recover; `./uninstall.sh` removes it.
+> session. Try it on a setup you can recover; removing the plugin removes all
+> of it.
 
 <div align="center">
 
@@ -33,6 +34,7 @@ module: switch off what you don't want, add more from a link, or write your own.
 
 - [Features](#features)
 - [Installation](#installation)
+- [What setup does](#what-setup-does)
 - [Quick start](#quick-start)
 - [Modules](#modules)
 - [Live wallpapers](#live-wallpapers)
@@ -48,8 +50,22 @@ module: switch off what you don't want, add more from a link, or write your own.
 
 ## Features
 
-- **33 live wallpapers** in your Omarchy theme's colors, reacting to sound or
-  pausing when covered.
+- **34 live wallpapers** in your Omarchy theme's colors, reacting to sound or
+  pausing when covered. **Omarchy** is the tour: Omarchy's mark in 3D over a
+  sea that mirrors it, under a sky where the sun rises and sets as it does
+  where you are today, with tonight's moon, clouds, rain or snow on the sea or
+  on a window, and storms, set by hand or live from the weather, with flat or
+  volumetric clouds. On a workspace switch it fizzes into particles where it
+  is, breaks into its blocks, turns, flips, dives or glitches (the whole picture
+  or just the logo), as quick as a tenth of a second, at the pace, strength and
+  turns you like; it follows the pointer, moves with sound, and can be seen
+  through a CRT, halftone dots, dithering, pixels, ASCII or VHS. Its mark can
+  be a ring, a heart, a star, a few letters of yours or your own image
+  (`kinetic wall logo <shape|image|text>`, or Mark › Logo in the app). At full
+  resolution, drawn only where it changes, it takes about 2% of a Snapdragon X
+  laptop's GPU at 30 fps and 2.5% at 60, under 5% even with the GPU at its
+  lowest clock, and holds 240 fps on a 240 Hz screen at about 4.5% (and 7.5%
+  of one CPU core).
 - **Glass** under the bar and behind see-through windows that bends, frosts
   and tints what's behind it.
 - **A floating pill bar** built on Omarchy's own: one capsule or separate
@@ -60,12 +76,26 @@ module: switch off what you don't want, add more from a link, or write your own.
   wallpaper sliding along at its own depth.
 - **Presets**: a wallpaper, bar and motion, applied in one step.
 - **Add-ons**: wallpapers and modules from a link, a folder or an archive.
-- **One app and one CLI** for all of it.
+- **One app and one CLI** for all of it, with a search across every setting.
 
 ## Installation
 
-You need Omarchy with Hyprland 0.56 or newer. Omarchy already has everything
-Kinetic builds with:
+Kinetic is an Omarchy shell plugin, `deseret-engineer.kinetic`. You need
+Omarchy 4.6 or newer with Hyprland 0.56 or newer; Omarchy already has
+everything Kinetic builds with.
+
+From Omarchy's plugin directory, or by its link:
+
+```bash
+omarchy plugin add https://github.com/deseret-engineer/Kinetic.git --enable
+```
+
+The Kinetic app then opens on its **Set up** page. It lists what setup will
+do and waits for you to click **Set up Kinetic**, which takes a minute or
+two. Until then, only the bar widget and the app run, both inside the shell.
+`kinetic setup` from a terminal does the same.
+
+Or from a clone, which installs and sets up in one step:
 
 ```bash
 git clone https://github.com/deseret-engineer/Kinetic.git
@@ -73,11 +103,50 @@ cd Kinetic
 ./install.sh
 ```
 
-The installer runs as your user, without root, and writes only Kinetic's own
-files. It installs under `~/.local`, adds Kinetic to the launcher and to
-**Omarchy menu → Appearance**, and starts the wallpaper engine. If you've
-removed a package it needs, it names it. If the bar doesn't change, run
-`omarchy restart shell`.
+Either way, an earlier Kinetic (0.1, installed with its `install.sh`) is
+moved over, and its bar widget keeps its place. If the bar doesn't change,
+run `omarchy restart shell`.
+
+## What setup does
+
+The shell runs the widget and the app straight from the plugin's folder,
+`~/.config/omarchy/plugins/deseret-engineer.kinetic`. The rest of Kinetic
+can't run inside the shell, so setup installs it. Setup runs as your user,
+never asks for root, and builds and writes nothing inside the plugin's
+folder:
+
+- **Builds from source**: the wallpaper engine (C) and the Hyprland plugin
+  that draws window glass and the selection light (C++), with `make`, `gcc`
+  and `pkg-config`. Build files go in `~/.cache/kinetic/build`. The engine
+  and the bundled wallpapers go in `~/.local/bin/kinetic-wall` and
+  `~/.local/share/kinetic/wallpapers`, and the Hyprland plugin in
+  `~/.local/lib/kinetic`. If you've removed a package these need, setup
+  names it and installs nothing.
+- **A user service**: `kinetic-wall.service` starts the engine with your
+  session. It only starts while the plugin is installed.
+- **Inside Hyprland**: the plugin is loaded into the compositor (through
+  Omarchy's Hyprland toggles in `~/.local/state/omarchy/toggles/hypr`), as
+  are the window rules and animations you turn on.
+- **A second shell plugin**: `kinetic.bar`, the pill bar, built from
+  Omarchy's own bar. Omarchy chooses a bar by its plugin id, so it is a
+  plugin of its own.
+- **Your desktop**: `kinetic` and its helpers in `~/.local/bin`, a launcher
+  entry, rows under **Omarchy menu → Appearance**, and two Omarchy hooks. One
+  rebuilds the bar and the Hyprland plugin after Omarchy updates. The other
+  keeps the terminals' see-through backgrounds after a theme change.
+- **No network** unless you ask for it. Setup downloads nothing. The app
+  checks for Kinetic updates once a day while it's open (Settings, the gear:
+  you can turn that off). A wallpaper whose clouds or rain you set to **live**
+  reads the weather every 20 minutes while it shows: `kinetic-wall-weather`
+  sends Open-Meteo the coordinates of Omarchy's weather location (or asks
+  geo.omarchy.org for them, as Omarchy's weather does). The sun is worked out
+  on your machine; for it the Omarchy wallpaper asks geo.omarchy.org where you
+  are once a week, and only while Omarchy's weather location has no
+  coordinates (until then it uses your time zone's).
+
+Setup runs again by itself after the plugin updates. Its log is
+`~/.local/state/kinetic/setup.log`, and `kinetic setup status` says whether
+it's current.
 
 ## Quick start
 
@@ -97,7 +166,13 @@ kinetic update                    # what's installed (kinetic update check for n
 The app is also in the launcher and under **Omarchy menu → Appearance →
 Kinetic**. The 󰸉 widget on the bar handles the wallpaper; its gear (or
 <kbd>o</kbd>) opens the app, where <kbd>Ctrl</kbd> + <kbd>1</kbd>–<kbd>9</kbd>
-and <kbd>Ctrl</kbd> + <kbd>Tab</kbd> move between pages.
+and <kbd>Ctrl</kbd> + <kbd>Tab</kbd> move between pages and <kbd>Ctrl</kbd> +
+<kbd>F</kbd> searches every setting. Settings come in sections, each a card: a
+dot marks one you changed (its ↻ puts it back, and the hint says to what), and a
+section's **Reset** puts all of its changes back. Click a number to type one. A
+wallpaper's settings have a search of their own at the top, and their sections
+open and close by their headers (**Expand all** opens every one), as you left
+them for each wallpaper.
 
 ## Modules
 
@@ -213,7 +288,7 @@ and its tint behind it. Choose the apps with
 (Appearance → Windows), every window is see-through and gets the glass in place
 of Hyprland's blur.
 
-A small Hyprland plugin draws window glass. The installer builds it and Kinetic
+A small Hyprland plugin draws window glass. Setup builds it and Kinetic
 rebuilds it whenever Hyprland is updated, by `omarchy update` or any other way;
 `kinetic glass plugin` shows its state.
 
@@ -261,8 +336,10 @@ Presets: `parallax`, `vertical`, `deep`, `springy`, `snappy`, `calm` and `omarch
 
 ![Pass-through: Super + 4 from workspace 1 slides past 2 and 3 on a single curve](docs/pass-through.gif)
 
-**Pass-through** (`kinetic motion set passThrough true`) slides past every
-workspace in between when you jump several at once.
+**Pass-through** (on to start with; `kinetic motion set passThrough false` turns
+it off) slides past every workspace in between when you jump several at once.
+Out of the box a switch slides in 200 ms and the wallpaper pans a hundredth of a
+screen with it; the presets set their own.
 
 `omarchy toggle animations` still turns all animation off.
 
@@ -294,21 +371,35 @@ and `kinetic look` still works for now.
 
 ## Updating
 
-Kinetic updates from a branch of the repository you installed it from: `master`
-for releases, `dev` for the newest work. Until you choose, it follows the branch
-you installed from.
+```bash
+omarchy plugin update deseret-engineer.kinetic   # Omarchy's way: shows the changes, asks first
+```
+
+Setup follows by itself (the app runs it in the background) and you get a
+notification when it's done.
+
+Kinetic can also update from a branch of its repository: `master` for
+releases, `dev` for the newest work. Until you choose, it follows the branch
+the plugin has checked out.
 
 ```bash
 kinetic update check              # look for a newer version
-kinetic update apply              # install it (asks first), then restart the bar and the app
-kinetic settings set updateBranch master
+kinetic update apply              # install it (asks first), set up, then restart the bar and the app
+kinetic settings set updateBranch dev
 kinetic settings set updateCheck off   # stop the daily check when the app opens
 ```
 
-In the app: **Settings**, the gear beside Reload. Updates are fetched into
-Kinetic's own copy in `~/.cache/kinetic/source`, never your working copy.
+In the app: **Settings**, the gear beside Reload. The plugin's folder is a git
+checkout, and updates move it forward in place, after Omarchy's plugin check.
+An update never overwrites changes you made in that folder: it stops and
+tells you. A Kinetic installed with `./install.sh` from a folder that isn't a
+git clone turns into a checkout on its first update.
 
 ## Troubleshooting
+
+**Setup stopped.** The app's Set up page says where, and **Try again**
+reruns it. The whole log is in `~/.local/state/kinetic/setup.log`, and
+`kinetic setup` from a terminal shows it as it runs.
 
 **The wallpaper didn't come up.** Check the engine's log:
 
@@ -329,21 +420,34 @@ without. `kinetic update check` looks for a Kinetic that follows it.
 
 | Path | Contents |
 |---|---|
+| `~/.config/omarchy/plugins/deseret-engineer.kinetic/` | The plugin: Kinetic itself, a git checkout |
+| `~/.config/omarchy/plugins/kinetic.bar/` | The pill bar, built from Omarchy's bar |
 | `~/.config/kinetic/` | Your settings, wallpapers and presets (the app's in `settings.json`) |
 | `~/.config/omarchy/shell.json` | The bar's options, under `bar.pill` |
-| `~/.local/state/kinetic/` | Live state and saved wallpaper worlds |
-| `~/.local/share/kinetic/` | The installed suite and bundled wallpapers |
+| `~/.local/state/kinetic/` | Live state, saved wallpaper worlds, setup's and updates' logs |
+| `~/.local/share/kinetic/` | Bundled wallpapers, `install.json` (what setup set up), the uninstaller |
+| `~/.local/bin/kinetic*`, `~/.local/lib/kinetic/` | The commands, the engine and the Hyprland plugin |
 | `~/.local/share/kinetic-modules/` | Modules you added |
-| `~/.cache/kinetic/` | Wallpaper previews, and the copy updates come from |
+| `~/.cache/kinetic/` | The engine's build and wallpaper previews |
 
 ## Uninstalling
 
 ```bash
-./uninstall.sh            # add --purge to also remove your settings and added modules
+omarchy plugin remove deseret-engineer.kinetic
 ```
 
-This removes everything Kinetic installed and gives the bar back to Omarchy.
-Without `--purge`, your settings, wallpapers and added modules stay.
+Removing the plugin removes everything setup installed, a few seconds later:
+the engine and its service, the pill bar, the Hyprland plugin and files, the
+menu rows, the hooks and the commands. The bar goes back to Omarchy's.
+Your settings, wallpapers and added modules stay. To remove those too:
+
+```bash
+kinetic uninstall --purge         # or ./uninstall.sh --purge in a clone
+```
+
+If the plugin's folder disappears while the shell isn't running, the cleanup
+happens at your next login instead: the engine's service won't start without
+the plugin.
 
 ## Development
 
@@ -351,9 +455,13 @@ Without `--purge`, your settings, wallpapers and added modules stay.
 make -C modules/wall -j           # build the engine into modules/wall/build
 tests/run.sh                      # every offline test
 docs/media.py                     # re-render this README's images
+./install.sh                      # install this copy, uncommitted changes included
+./install.sh --link               # or link it in, to work on it in place
+omarchy plugin validate .         # Omarchy's own check of the plugin
 ```
 
-Tests and media render offscreen, without touching your desktop.
+Tests and media render offscreen, without touching your desktop. With
+`--link`, QML edits load after `omarchy-shell shell reloadPlugins`.
 [AGENTS.md](AGENTS.md) covers the layout and internals. Kinetic follows
 [Semantic Versioning](https://semver.org); development builds carry `-dev`.
 Changes are in [CHANGELOG.md](CHANGELOG.md).

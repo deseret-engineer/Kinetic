@@ -10,6 +10,10 @@
 static uint8_t *load_png(const char *path, int *w, int *h) {
   png_image img = {.version = PNG_IMAGE_VERSION};
   if (!png_image_begin_read_from_file(&img, path)) return NULL;
+  if (img.width > LW_IMAGE_MAX || img.height > LW_IMAGE_MAX) {
+    png_image_free(&img);
+    return NULL;
+  }
   img.format = PNG_FORMAT_RGBA;
   uint8_t *buf = malloc(PNG_IMAGE_SIZE(img));
   if (!buf || !png_image_finish_read(&img, NULL, buf, 0, NULL)) {
@@ -50,7 +54,7 @@ static uint8_t *load_jpeg(const char *path, int *w, int *h) {
   jpeg_start_decompress(&c);
   *w = c.output_width;
   *h = c.output_height;
-  buf = malloc((size_t)*w * *h * 4);
+  if (*w > LW_IMAGE_MAX || *h > LW_IMAGE_MAX || !(buf = malloc((size_t)*w * *h * 4))) longjmp(err.jmp, 1);
   while (c.output_scanline < c.output_height) {
     JSAMPROW row = buf + (size_t)c.output_scanline * *w * 4;
     jpeg_read_scanlines(&c, &row, 1);
@@ -65,12 +69,21 @@ static uint8_t *load_webp(const char *path, int *w, int *h) {
   size_t len;
   char *data = lw_read_file(path, &len);
   if (!data) return NULL;
+  int iw = 0, ih = 0;
+  if (!WebPGetInfo((const uint8_t *)data, len, &iw, &ih) || iw > LW_IMAGE_MAX || ih > LW_IMAGE_MAX) {
+    free(data);
+    return NULL;
+  }
   uint8_t *out = WebPDecodeRGBA((const uint8_t *)data, len, w, h);
   free(data);
   if (!out) return NULL;
   /* hand back plain malloc memory so callers can free() it */
   size_t n = (size_t)*w * *h * 4;
   uint8_t *copy = malloc(n);
+  if (!copy) {
+    WebPFree(out);
+    return NULL;
+  }
   memcpy(copy, out, n);
   WebPFree(out);
   return copy;

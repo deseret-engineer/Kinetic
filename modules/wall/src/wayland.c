@@ -48,6 +48,10 @@ static EGLContext egl_context = EGL_NO_CONTEXT;
 static const EGLint egl_context_attrs[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE};
 static EGLSurface current_surface = EGL_NO_SURFACE;
 static bool have_timer_query, checked_ext;
+/* partial redraws: how old the back buffer's picture is, and telling the compositor what changed */
+static bool have_buffer_age;
+static PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC swap_with_damage;
+static float rate(struct lw_output *o);
 
 static void create_surface(struct lw_output *o);
 static void destroy_surface(struct lw_output *o);
@@ -65,6 +69,15 @@ static void make_current(struct lw_output *o) {
   if (!checked_ext) {
     checked_ext = true;
     have_timer_query = lw_gl_has_ext("GL_EXT_disjoint_timer_query");
+    /* new programs for changed settings are built on a thread of its own, the frames going on */
+    if (!getenv("KINETIC_BUILD_INLINE") && !lw_builder_start(egl_display, egl_config, egl_context))
+      lw_log("GL: programs for changed settings are built while drawing waits (no second context)");
+    const char *ext = eglQueryString(egl_display, EGL_EXTENSIONS);
+    have_buffer_age = ext && strstr(ext, "EGL_EXT_buffer_age");
+    if (ext && strstr(ext, "EGL_KHR_swap_buffers_with_damage"))
+      swap_with_damage = (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)eglGetProcAddress("eglSwapBuffersWithDamageKHR");
+    else if (ext && strstr(ext, "EGL_EXT_swap_buffers_with_damage"))
+      swap_with_damage = (PFNEGLSWAPBUFFERSWITHDAMAGEKHRPROC)eglGetProcAddress("eglSwapBuffersWithDamageEXT");
     E.gl_ready = true;
     lw_dbg("GL: %s / %s, timer query: %d", glGetString(GL_RENDERER), glGetString(GL_VERSION), have_timer_query);
   }
@@ -136,6 +149,7 @@ static void take_snapshot(struct lw_output *o) {
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, o->snap_tex, 0);
   struct lw_view v = o->view;
   v.dt = 0;
+  v.age = 0; /* a texture of its own: all of it */
   lw_wallpaper_render(o->wp, fbo, o->bw, o->bh, o->base_w, o->base_h, &v, &E.sys);
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glDeleteFramebuffers(1, &fbo);
@@ -225,9 +239,12 @@ static void renew_context(struct lw_output *o, size_t grown) {
   eglSwapInterval(egl_display, 0);
   for (struct lw_output *p = E.outputs; p; p = p->next)
     if (p->wp) lw_wallpaper_join_context(p->wp);
+  /* and to the system, not just back to malloc: on the builder's thread, the frames going on */
+  if (!lw_builder_trim()) {
 #ifdef __GLIBC__
-  malloc_trim(0); /* and to the system, not just back to malloc */
+    malloc_trim(0);
 #endif
+  }
   renew_base = heap_bytes();
   renewals++;
   double ms = (lw_now() - t0) * 1000;
@@ -256,20 +273,42 @@ static void frame_done(void *data, struct wl_callback *cb, uint32_t time) {
 
 static const struct wl_callback_listener frame_listener = {frame_done};
 
+/* The GPU's clock against its top one, over the last second or so (the process's DRM
+ * fdinfo: cycles over busy time), or 0 where the driver does not tell. A GPU with little to
+ * do runs slowly, so its frames take longer: the time a frame takes says how busy the clock
+ * is kept, not what the frame costs. Measured against the top clock it does. */
+static float clock_ratio(double now) {
+  static struct lw_gpu_counters last;
+  static double last_t;
+  static float ratio;
+  if (now - last_t < 0.9) return ratio;
+  struct lw_gpu_counters c;
+  if (!lw_gpu_counters(&c) || c.cycles <= 0 || c.maxfreq <= 0) return ratio = 0;
+  if (last_t > 0 && c.busy_ns > last.busy_ns + 1e6 && c.cycles > last.cycles)
+    ratio = lw_clampf((float)((c.cycles - last.cycles) / ((c.busy_ns - last.busy_ns) * 1e-9) / c.maxfreq), 0.05f, 1);
+  last = c, last_t = now;
+  return ratio;
+}
+
 static void adapt(struct lw_output *o, double now) {
   struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
   if (!E.cfg.adaptive || !info->adaptive || !have_timer_query || o->gpu_ms <= 0) return;
+  float ratio = clock_ratio(now);
   if (now - o->last_adapt < 1.0 || o->frames < 20) return;
+  /* what a frame costs at the GPU's top clock; where the clock is not told, the time it took,
+   * trimmed for only while frames are also late (a GPU that keeps up is not over budget) */
+  float cost = ratio > 0 ? o->gpu_ms * ratio : o->gpu_ms;
+  bool late = ratio > 0 || (o->fps > 0 && o->m_fps > 0 && o->m_fps < o->fps * 0.9f);
   float budget = E.cfg.gpu_budget_ms, before = o->adaptive;
-  if (o->gpu_ms > budget * 1.15f && o->adaptive > 0.4f) {
+  if (cost > budget * 1.15f && late && o->adaptive > 0.4f) {
     /* fragment cost follows pixel count, so scale each axis by the square root */
-    o->adaptive = fmaxf(0.4f, o->adaptive * lw_clampf(sqrtf(budget / o->gpu_ms), 0.7f, 0.95f));
-  } else if (o->gpu_ms < budget * 0.55f && o->adaptive < 1.0f) {
+    o->adaptive = fmaxf(0.4f, o->adaptive * lw_clampf(sqrtf(budget / cost), 0.7f, 0.95f));
+  } else if (cost < budget * 0.55f && o->adaptive < 1.0f) {
     o->adaptive = fminf(1.0f, o->adaptive * 1.1f);
   }
   if (o->adaptive != before) {
     o->last_adapt = now;
-    lw_dbg("%s: gpu %.2fms, adaptive scale %.2f -> %.2f", o->name, o->gpu_ms, before, o->adaptive);
+    lw_dbg("%s: gpu %.2fms (%.2fms at full clock), adaptive scale %.2f -> %.2f", o->name, o->gpu_ms, cost, before, o->adaptive);
     lw_wl_resize(o);
   }
 }
@@ -285,7 +324,8 @@ static double cpu_seconds(void) {
 static void update_stats(struct lw_output *o, double now, struct lw_wallpaper_info *info) {
   (void)info;
   if (o->st_t0 <= 0 || now - o->st_t0 > 2.0) { /* first frame, or resuming from a pause */
-    o->st_t0 = now, o->st_cpu0 = cpu_seconds(), o->st_frames = 0, o->st_max_dt = 0;
+    o->st_t0 = now, o->st_cpu0 = cpu_seconds(), o->st_frames = 0, o->st_max_dt = 0, o->st_partial = 0;
+    memset(o->st_full_why, 0, sizeof o->st_full_why);
     return;
   }
   double dt = now - o->last_render;
@@ -298,7 +338,24 @@ static void update_stats(struct lw_output *o, double now, struct lw_wallpaper_in
   o->m_frame_ms = (float)(span * 1000 / o->st_frames);
   o->m_max_ms = (float)(o->st_max_dt * 1000);
   o->m_cpu = (float)((cpu - o->st_cpu0) / span * 100);
-  o->st_t0 = now, o->st_cpu0 = cpu, o->st_frames = 0, o->st_max_dt = 0;
+  o->m_partial = (float)o->st_partial / o->st_frames;
+  memcpy(o->m_full_why, o->st_full_why, sizeof o->m_full_why);
+  o->st_t0 = now, o->st_cpu0 = cpu, o->st_frames = 0, o->st_max_dt = 0, o->st_partial = 0;
+  memset(o->st_full_why, 0, sizeof o->st_full_why);
+}
+
+/* KINETIC_CPU_DEBUG=1: the drawing thread's CPU time a frame, by phase, every 5 s (and the
+ * whole process's, whose other threads are the driver's and the build thread) */
+static double thread_cpu(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+  return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+static struct { int on, frames; double t0, proc0, idle0, ph[5], last_end; } cpu_dbg = {-1};
+static void cpu_mark(int phase, double *at) {
+  double t = thread_cpu();
+  cpu_dbg.ph[phase] += t - *at;
+  *at = t;
 }
 
 void lw_wl_render(struct lw_output *o) {
@@ -317,6 +374,9 @@ void lw_wl_render(struct lw_output *o) {
     float since = (float)(now - E.sys.kick_time);
     dt *= 1 + react * (0.9f * E.sys.sound_energy + 1.6f * E.sys.kick_strength * expf(-since * 4));
   }
+  if (cpu_dbg.on < 0) cpu_dbg.on = getenv("KINETIC_CPU_DEBUG") != NULL;
+  double ct = cpu_dbg.on ? thread_cpu() : 0;
+  if (cpu_dbg.on && cpu_dbg.last_end > 0) cpu_dbg.ph[4] += ct - cpu_dbg.last_end; /* between frames: the loop, Wayland, timers */
   make_current(o);
   renew_check(o, now);
   lw_engine_tick();
@@ -337,6 +397,15 @@ void lw_wl_render(struct lw_output *o) {
   v->pointer[1] = o->ptr_sy;
   v->pointer[2] = o->ptr_presence;
   v->pointer[3] = o->ptr_click > 0 ? (float)(now - o->ptr_click) : 1e4f;
+  /* the pointer moving, or coming or going: what follows it is still on its way */
+  if (fabsf(o->ptr_x - o->ptr_sx) + fabsf(o->ptr_y - o->ptr_sy) > 0.0015f || fabsf(target - o->ptr_presence) > 0.01f)
+    o->ptr_moved = now;
+  v->moved = o->ptr_moved > 0 ? (float)(now - o->ptr_moved) : 1e4f;
+  /* the rate it really draws at: no faster than the display, nor than it keeps up with (the
+   * sea's bands and every pass's pace in seconds go by it) */
+  v->fps = rate(o);
+  if (o->refresh_mhz > 0) v->fps = fminf(v->fps, o->refresh_mhz / 1000.0f);
+  if (o->m_fps > 1 && o->m_fps < v->fps * 0.8f) v->fps = o->m_fps;
   /* counted within the monitor's block (1-10 on every monitor), so a reaction to a
    * switch reads the same on each; how far a wallpaper moves is uParallax's job */
   float base = lw_motion_origin(o->ws_id) - 1;
@@ -364,13 +433,52 @@ void lw_wl_render(struct lw_output *o) {
   bool timing = have_timer_query && !o->query_pending && (o->frames & 3) == 0;
   if (timing) glBeginQuery(GL_TIME_ELAPSED_EXT, o->query);
 
+  /* the fps monitor's text (the figures of the frames before) */
+  char text[256] = "";
+  if (strcmp(E.cfg.fps_monitor, "off"))
+    snprintf(text, sizeof text, "%s\n%.0f FPS  (CAP %g)\nFRAME %.2f MS  WORST %.2f\nGPU %.2f MS  CPU %.1f%%\n%dx%d  SCALE %.2f",
+             info->title, o->m_fps, o->fps, o->m_frame_ms, o->m_max_ms, o->gpu_ms, o->m_cpu, o->bw, o->bh,
+             (double)o->bw / fmax(1, o->lw * (o->frac_scale > 0 ? o->frac_scale : o->int_scale > 0 ? o->int_scale : 1)));
+
+  /* Drawn only where it changed (a wallpaper that says what changes), over what the back
+   * buffer still holds: all of it while the screen moves as a whole (a slide, a crossfade, a
+   * theme fading in) or the fps monitor comes or goes; where the bar's glass is and the fps
+   * monitor's panel, every frame */
+  EGLint age = 0;
+  if (have_buffer_age && !eglQuerySurface(egl_display, o->egl, EGL_BUFFER_AGE_EXT, &age)) age = 0;
+  v->age = age;
+  bool lens_changed = lw_lens_serial() != o->drawn_lens;
+  v->full = moving || o->snap_tex || E.sys.theme_animating || E.cfg.dim != o->drawn_dim ||
+            strcmp(E.cfg.fps_monitor, o->drawn_monitor) || lens_changed;
+  o->drawn_dim = E.cfg.dim;
+  o->drawn_lens = lw_lens_serial();
+  snprintf(o->drawn_monitor, sizeof o->drawn_monitor, "%s", E.cfg.fps_monitor);
+  /* the bar's glass: drawn again (and the picture under it) only when what is under it changed */
+  if (!lw_lens_bounds(o, v->cover)) v->cover[2] = 0;
+  v->extra[0][2] = v->extra[1][2] = 0;
+  if (text[0]) lw_overlay_box(text, E.cfg.fps_monitor, o->bw, o->bh, v->extra[1]);
+  if (cpu_dbg.on) cpu_mark(0, &ct);
   lw_wallpaper_render(o->wp, 0, o->bw, o->bh, o->base_w, o->base_h, v, &E.sys);
+  if (cpu_dbg.on) cpu_mark(1, &ct);
+  int redrawn[4][4];
+  int nred = lw_wallpaper_redrawn(o->wp, redrawn, 4);
+  o->m_age = age;
+  if (nred >= 0) o->st_partial++;
+  else o->st_full_why[age <= 0 || age > 4 ? 0 : lens_changed ? 2 : v->full ? 1 : 3]++; /* (stats) */
   if (lw_wallpaper_take_reset(o->wp)) { /* the screen filled up: crossfade into a fresh start */
     if (E.cfg.transition_ms > 0) take_snapshot(o);
     lw_wallpaper_restart(o->wp);
   }
 
-  if (E.cfg.dim > 0) lw_gl_dim(E.cfg.dim);
+  if (E.cfg.dim > 0) { /* only what was drawn: the rest is dimmed already */
+    if (nred < 0) lw_gl_dim(E.cfg.dim);
+    for (int i = 0; i < nred; i++) {
+      glEnable(GL_SCISSOR_TEST);
+      glScissor(redrawn[i][0], redrawn[i][1], redrawn[i][2], redrawn[i][3]);
+      lw_gl_dim(E.cfg.dim);
+    }
+    glDisable(GL_SCISSOR_TEST);
+  }
   bool fading = false;
   if (o->snap_tex) {
     float t = (float)((now - o->snap_t0) * 1000.0 / (E.cfg.transition_ms > 0 ? E.cfg.transition_ms : 1));
@@ -382,32 +490,55 @@ void lw_wl_render(struct lw_output *o) {
       fading = true;
     }
   }
-  lw_lens_draw(o);
+  if (lw_wallpaper_cover_drawn(o->wp)) lw_lens_draw(o);
   if (timing) {
     glEndQuery(GL_TIME_ELAPSED_EXT);
     o->query_pending = true;
   }
 
   update_stats(o, now, info);
-  if (strcmp(E.cfg.fps_monitor, "off")) {
-    char text[256];
-    snprintf(text, sizeof text, "%s\n%.0f FPS  (CAP %g)\nFRAME %.2f MS  WORST %.2f\nGPU %.2f MS  CPU %.1f%%\n%dx%d  SCALE %.2f",
-             info->title, o->m_fps, o->fps, o->m_frame_ms, o->m_max_ms, o->gpu_ms, o->m_cpu, o->bw, o->bh,
-             (double)o->bw / fmax(1, o->lw * (o->frac_scale > 0 ? o->frac_scale : o->int_scale > 0 ? o->int_scale : 1)));
-    lw_overlay_draw(text, E.cfg.fps_monitor, o->bw, o->bh);
-  }
+  if (text[0]) lw_overlay_draw(text, E.cfg.fps_monitor, o->bw, o->bh);
 
   o->frame_cb = wl_surface_frame(o->surface);
   wl_callback_add_listener(o->frame_cb, &frame_listener, o);
-  eglSwapBuffers(egl_display, o->egl);
+  int dmg[4][4];
+  if (cpu_dbg.on) cpu_mark(2, &ct);
+  int ndmg = swap_with_damage && !o->snap_tex ? lw_wallpaper_damage(o->wp, dmg, 4) : -1;
+  if (ndmg >= 0) {
+    /* the compositor redraws only what changed (nothing: a rectangle of none) */
+    EGLint rects[16] = {0};
+    for (int i = 0; i < ndmg; i++)
+      for (int k = 0; k < 4; k++) rects[i * 4 + k] = dmg[i][k];
+    swap_with_damage(egl_display, o->egl, rects, ndmg > 0 ? ndmg : 1);
+  } else {
+    eglSwapBuffers(egl_display, o->egl);
+  }
 
+  if (cpu_dbg.on) {
+    cpu_mark(3, &ct);
+    cpu_dbg.last_end = ct;
+    cpu_dbg.frames++;
+    double w = lw_now(), proc = cpu_seconds();
+    if (cpu_dbg.t0 <= 0) cpu_dbg.t0 = w, cpu_dbg.proc0 = proc, cpu_dbg.frames = 0, memset(cpu_dbg.ph, 0, sizeof cpu_dbg.ph);
+    else if (w - cpu_dbg.t0 >= 5 && cpu_dbg.frames > 0) {
+      double f = cpu_dbg.frames, span = w - cpu_dbg.t0, mine = 0;
+      for (int k = 0; k < 5; k++) mine += cpu_dbg.ph[k];
+      lw_log("cpu: %.0f fps; drawing thread %.3f ms a frame (setup %.3f, passes %.3f, glass and monitor %.3f, swap %.3f, between "
+             "frames %.3f), %.2f%% of a core; the process %.2f%%",
+             f / span, mine / f * 1000, cpu_dbg.ph[0] / f * 1000, cpu_dbg.ph[1] / f * 1000, cpu_dbg.ph[2] / f * 1000,
+             cpu_dbg.ph[3] / f * 1000, cpu_dbg.ph[4] / f * 1000, mine / span * 100, (proc - cpu_dbg.proc0) / span * 100);
+      cpu_dbg.t0 = w, cpu_dbg.proc0 = proc, cpu_dbg.frames = 0, memset(cpu_dbg.ph, 0, sizeof cpu_dbg.ph);
+    }
+  }
   o->last_render = now;
   o->frames++;
   o->dirty = false;
   o->due = 0;
   bool pointer_moving = info->pointer && (fabsf(o->ptr_x - o->ptr_sx) + fabsf(o->ptr_y - o->ptr_sy) > 0.0015f ||
                                           fabsf(target - o->ptr_presence) > 0.01f);
-  o->busy = fading || E.sys.theme_animating || pointer_moving || moving;
+  /* weather easing in: only a wallpaper that does not redraw on its own needs the frames */
+  bool weather_wait = E.sys.weather_easing && o->fps <= 0 && lw_wallpaper_wants_weather(o->wp);
+  o->busy = fading || E.sys.theme_animating || weather_wait || pointer_moving || moving;
   if (!o->first_frame_done) {
     o->first_frame_done = true;
     o->closed_n = 0;
@@ -428,6 +559,15 @@ bool lw_wl_drawable(const struct lw_output *o) {
   return lw_motion_moving(o) && lw_wallpaper_follows(o->wp);
 }
 
+/* The rate to draw at now: the wallpaper's (0: on demand), 60 while it slides with the
+ * workspaces or follows the pointer, fps_active while it says something moves */
+static float rate(struct lw_output *o) {
+  if (o->busy || lw_motion_moving(o)) return fmaxf(o->fps, 60);
+  if (o->paused) return 0;
+  if (o->fps_active > o->fps && o->wp && lw_wallpaper_lively(o->wp, &o->view)) return o->fps_active;
+  return o->fps;
+}
+
 void lw_wl_schedule(struct lw_output *o) {
   if (!o->configured || !o->wp || !E.enabled || o->frame_cb || !lw_wl_drawable(o)) return;
   bool animate = (o->fps > 0 && !o->paused) || o->busy || lw_motion_moving(o);
@@ -435,13 +575,17 @@ void lw_wl_schedule(struct lw_output *o) {
     o->due = 0;
     return;
   }
-  float fps = o->busy || lw_motion_moving(o) ? fmaxf(o->fps, 60) : o->paused ? 0 : o->fps;
+  float fps = rate(o);
   if (fps <= 0 || o->last_render <= 0) {
     lw_wl_render(o);
     return;
   }
+  /* due, or nearly: within a quarter of a frame, or half the display's refresh period (a frame
+   * callback a little early must not wait for a timer and miss the refresh it came for) */
   double due = o->last_render + 1.0 / fps, now = lw_now();
-  if (now >= due - 0.25 / fps) {
+  double slack = 0.25 / fps;
+  if (o->refresh_mhz > 0) slack = fmax(slack, 500.0 / o->refresh_mhz);
+  if (now >= due - slack) {
     lw_wl_render(o);
   } else if (o->due != due) {
     o->due = due;
@@ -806,6 +950,7 @@ bool lw_wl_init(void) {
 
 void lw_wl_fini(void) {
   if (!display) return;
+  lw_builder_stop();
   for (struct lw_output *o = E.outputs; o; o = o->next) destroy_surface(o);
   if (egl_context != EGL_NO_CONTEXT) {
     eglMakeCurrent(egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);

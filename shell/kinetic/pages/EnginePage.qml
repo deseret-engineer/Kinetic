@@ -10,24 +10,16 @@ Column {
   property var ctx: null
   // groups other modules own and show on their own pages (Glass, Light ...)
   property var exclude: ctx ? ctx.ownedEngineGroups : []
-  spacing: Style.space(10)
+  spacing: Style.space(12)
 
   Repeater {
     model: page.ctx.info ? Model.groupConfig(page.ctx.info.config).filter(function(g) { return page.exclude.indexOf(g.group) < 0 }) : []
-    delegate: Column {
+    delegate: SettingsCard {
       required property var modelData
-      width: page.width
-      spacing: Style.space(10)
-      PanelSectionHeader { text: modelData.group; foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-      Repeater {
-        model: modelData.items
-        delegate: SettingRow {
-          required property var modelData
-          ctx: page.ctx
-          item: modelData
-          kind: "config"
-        }
-      }
+      ctx: page.ctx
+      title: modelData.group
+      items: modelData.items
+      kind: "config"
     }
   }
 }

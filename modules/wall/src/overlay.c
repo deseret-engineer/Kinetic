@@ -43,6 +43,8 @@ static const uint8_t *glyph(char c) {
   return NULL;
 }
 
+const uint8_t *lw_glyph5x7(char c) { return c == 'x' ? glyph('X') : glyph(c); }
+
 #define CW 6 /* glyph cell: 5 px + 1 px spacing */
 #define CH 9 /* 7 px + 2 px line gap */
 #define PAD 3
@@ -88,6 +90,20 @@ static void rasterise(const char *text) {
   free(px);
 }
 
+/* where the text's panel goes: x, y, w, h in GL pixels (from the bottom left) */
+void lw_overlay_box(const char *text, const char *corner, int fb_w, int fb_h, int box[4]) {
+  if (strcmp(text, shown)) {
+    snprintf(shown, sizeof shown, "%s", text);
+    rasterise(text);
+  }
+  int s = fb_h / 450 > 1 ? fb_h / 450 : 1; /* integer zoom keeps the pixels crisp */
+  int w = tex_w * s, h = tex_h * s, m = 8 * s;
+  int top = m + fb_h * 45 / 1000; /* clear of the Omarchy bar, which the wallpaper extends under */
+  box[0] = strstr(corner, "right") ? fb_w - w - m : m;
+  box[1] = strstr(corner, "bottom") ? m : fb_h - h - top;
+  box[2] = w, box[3] = h;
+}
+
 /* corner: "top-left", "top-right", "bottom-left" or "bottom-right" */
 void lw_overlay_draw(const char *text, const char *corner, int fb_w, int fb_h) {
   if (!prog) {
@@ -101,15 +117,9 @@ void lw_overlay_draw(const char *text, const char *corner, int fb_w, int fb_h) {
     glUseProgram(prog);
     glUniform1i(glGetUniformLocation(prog, "t"), 0);
   }
-  if (strcmp(text, shown)) {
-    snprintf(shown, sizeof shown, "%s", text);
-    rasterise(text);
-  }
-  int s = fb_h / 450 > 1 ? fb_h / 450 : 1; /* integer zoom keeps the pixels crisp */
-  int w = tex_w * s, h = tex_h * s, m = 8 * s;
-  int x = strstr(corner, "right") ? fb_w - w - m : m;
-  int top = m + fb_h * 45 / 1000; /* clear of the Omarchy bar, which the wallpaper extends under */
-  int y = strstr(corner, "bottom") ? m : fb_h - h - top;
+  int box[4];
+  lw_overlay_box(text, corner, fb_w, fb_h, box);
+  int x = box[0], y = box[1], w = box[2], h = box[3];
   glBindFramebuffer(GL_FRAMEBUFFER, 0);
   glViewport(x, y, w, h);
   glUseProgram(prog);

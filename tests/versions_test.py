@@ -32,9 +32,11 @@ own = re.search(r"^KINETIC_VERSION=(\S+)$", open(os.path.join(ROOT, "lib/kinetic
 assert re.match(r"^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$", own), f"Kinetic's own version {own} is MAJOR.MINOR.PATCH"
 engine = subprocess.run(["make", "-s", "-C", os.path.join(ROOT, "modules/wall"), "version"], capture_output=True, text=True).stdout.strip()
 assert engine == own, f"the engine's Makefile says {engine!r}, Kinetic {own}"
-for f in ["shell/app-manifest.json", "shell/kinetic/manifest.json"]:
-    v = re.search(r'"version":\s*"([^"]+)"', open(os.path.join(ROOT, f)).read()).group(1)
-    assert v == own, f"{f} says {v}, Kinetic {own}"
+import json  # noqa: E402
+manifest = json.load(open(os.path.join(ROOT, "manifest.json")))
+assert manifest["version"] == own, f"the plugin's manifest.json says {manifest['version']}, Kinetic {own}"
+assert manifest["id"] == re.search(r"^KINETIC_PLUGIN_ID=(\S+)$", open(os.path.join(ROOT, "lib/kinetic.sh")).read(), re.M).group(1), \
+    "manifest.json and lib/kinetic.sh name different plugin ids"
 plugin = open(os.path.join(ROOT, "modules/glass/plugin/kinetic-glass.cpp")).read()
 assert plugin.count(f'"{own}"') + plugin.count(f'\\"{own}\\"') >= 2, f"the Hyprland plugin does not say {own} (twice)"
 print(f"versions follow Semantic Versioning (Kinetic {own})")

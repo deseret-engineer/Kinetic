@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <strings.h>
 #include <sys/epoll.h>
 #include <sys/inotify.h>
@@ -336,7 +337,7 @@ static void tval_string(const struct lw_tval *v, char *out, size_t len) {
 /* Layers user values over the manifest: wall.toml [params.<id>], then live changes. */
 void lw_engine_apply_params(struct lw_wallpaper *wp) {
   struct lw_wallpaper_info *info = lw_wallpaper_info(wp);
-  char table[96], key[160], buf[64];
+  char table[96], key[160], buf[LW_TEXT_MAX];
   snprintf(table, sizeof table, "params.%s", info->id);
   for (int i = 0; i < info->nparams; i++) {
     struct lw_param *p = &info->params[i];
@@ -352,9 +353,12 @@ void lw_engine_apply_params(struct lw_wallpaper *wp) {
   /* per-wallpaper engine overrides */
   info->fps = info->def_fps;
   info->scale = info->def_scale;
+  info->fps_active = info->def_fps_active;
   snprintf(key, sizeof key, "param.%s.@fps", info->id);
   const char *s = lw_state_get(key);
   if (s) info->fps = lw_clampf(strtof(s, NULL), 0, 240);
+  snprintf(key, sizeof key, "param.%s.@fps_active", info->id);
+  if ((s = lw_state_get(key))) info->fps_active = lw_clampf(strtof(s, NULL), 0, 240);
   snprintf(key, sizeof key, "param.%s.@scale", info->id);
   if ((s = lw_state_get(key))) info->scale = lw_clampf(strtof(s, NULL), 0.1f, 1);
 }
@@ -363,18 +367,30 @@ bool lw_engine_param(const char *name, const char *value) {
   bool any = false;
   for (struct lw_output *o = E.outputs; o; o = o->next) {
     if (!o->wp) continue;
-    char key[160], val[32] = "";
+    char key[160], val[LW_TEXT_MAX] = "";
     snprintf(key, sizeof key, "param.%s.%s", o->wp_id, name);
+    bool reset = !strcmp(value, "default"); /* back to the wallpaper's own */
     if (name[0] == '@') {
-      if (strcmp(name, "@fps") && strcmp(name, "@scale")) continue;
+      if (strcmp(name, "@fps") && strcmp(name, "@fps_active") && strcmp(name, "@scale")) continue;
       snprintf(val, sizeof val, "%g", strtof(value, NULL));
+    } else if (reset) {
+      struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
+      int i = 0;
+      while (i < info->nparams && strcmp(info->params[i].name, name)) i++;
+      if (i == info->nparams) continue;
+      if (info->params[i].type == LW_P_TEXT) snprintf(val, sizeof val, "%s", info->params[i].text[1]);
+      else lw_param_format(&info->params[i], info->params[i].def, val);
+      if (!lw_wallpaper_set_param(o->wp, name, val)) continue;
     } else {
       if (!lw_wallpaper_set_param(o->wp, name, value)) continue;
       struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
       for (int i = 0; i < info->nparams; i++)
-        if (!strcmp(info->params[i].name, name)) lw_param_format(&info->params[i], info->params[i].value, val);
+        if (!strcmp(info->params[i].name, name)) {
+          if (info->params[i].type == LW_P_TEXT) snprintf(val, sizeof val, "%s", info->params[i].text[0]);
+          else lw_param_format(&info->params[i], info->params[i].value, val);
+        }
     }
-    lw_state_set(key, val);
+    lw_state_set(key, reset ? NULL : val);
     if (name[0] == '@') lw_engine_apply_params(o->wp);
     any = true;
   }
@@ -395,8 +411,11 @@ void lw_engine_param_reset(void) {
       snprintf(key, sizeof key, "param.%s.%s", info->id, info->params[i].name);
       lw_state_set(key, NULL);
       memcpy(info->params[i].value, info->params[i].def, sizeof info->params[i].def);
+      memcpy(info->params[i].text[0], info->params[i].text[1], LW_TEXT_MAX);
     }
     snprintf(key, sizeof key, "param.%s.@fps", info->id);
+    lw_state_set(key, NULL);
+    snprintf(key, sizeof key, "param.%s.@fps_active", info->id);
     lw_state_set(key, NULL);
     snprintf(key, sizeof key, "param.%s.@scale", info->id);
     lw_state_set(key, NULL);
@@ -518,7 +537,7 @@ bool lw_engine_reload(char *err, size_t errlen) {
 void lw_engine_policy(void) {
   const struct lw_config *c = &E.cfg;
   bool throttle = E.sys.on_battery && !strcmp(c->battery_mode, "throttle");
-  bool want_audio = false;
+  bool want_audio = false, want_weather = false, want_sun = false;
   for (struct lw_output *o = E.outputs; o; o = o->next) {
     if (!o->wp) continue;
     struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
@@ -533,18 +552,26 @@ void lw_engine_policy(void) {
     float fps = info->fps <= 0 ? 0 : fminf(info->fps, c->fps);
     if (o->ws_windows > 0 && c->fps_occupied > 0) fps = fminf(fps, c->fps_occupied);
     if (throttle && c->battery_fps > 0) fps = fminf(fps, c->battery_fps);
+    /* faster while something moves: not over the cap, not when held back (windows, battery) */
+    bool held = (o->ws_windows > 0 && c->fps_occupied > 0) || (throttle && c->battery_fps > 0);
+    float active = fps > 0 && !held && info->fps_active > fps ? fminf(info->fps_active, c->fps) : 0;
 
     bool was = o->paused;
     o->paused = reason != NULL;
     o->pause_reason = reason;
     o->fps = fps;
+    o->fps_active = active > fps ? active : 0;
     want_audio |= (info->audio || lw_wallpaper_sound(o->wp) > 0 || (E.cfg.light_sound > 0 && strcmp(E.cfg.light_mode, "off"))) && !o->paused;
+    want_weather |= lw_wallpaper_wants_weather(o->wp) && !o->paused;
+    want_sun |= info->sun && !o->paused;
     lw_wl_resize(o); /* battery scale may have changed; a no-op otherwise */
     if (was && !o->paused) lw_engine_invalidate(o);
     else if (!o->paused) lw_wl_schedule(o);
   }
   E.sys.audio_wanted = want_audio;
   lw_audio_set_active(want_audio);
+  lw_weather_set_active(want_weather);
+  lw_sun_set_wanted(want_sun);
 }
 
 void lw_engine_invalidate(struct lw_output *only) {
@@ -616,8 +643,10 @@ void lw_engine_theme_changed(const struct lw_theme *t, bool animate) {
 
 void lw_engine_tick(void) {
   struct lw_sys *s = &E.sys;
-  static double last_audio;
+  static double last_audio, last_tick;
   double now = lw_now();
+  lw_weather_tick(last_tick > 0 ? fmin(now - last_tick, 0.25) : 0.016);
+  last_tick = now;
   if (s->theme_animating) {
     float t = E.cfg.theme_fade_ms > 0 ? (float)((now - s->theme_t0) * 1000.0 / E.cfg.theme_fade_ms) : 1;
     if (t >= 1) {
@@ -781,6 +810,35 @@ static void describe_library(const char *id, const char *dir, void *data) {
   lw_buf_printf(b, ",\"audio\":%s,\"pointer\":%s},", info.audio ? "true" : "false", info.pointer ? "true" : "false");
 }
 
+/* The library's part of describe, kept: reading every wallpaper's wallpaper.toml took the
+ * drawing thread about 90 ms, and the app asks every two seconds while it shows. Read again
+ * only when a wallpaper.toml was added, removed or changed (its id, time and size). */
+static void library_key(const char *id, const char *dir, void *data) {
+  uint64_t *k = data;
+  char path[LW_PATH * 2];
+  struct stat st = {0};
+  snprintf(path, sizeof path, "%s/wallpaper.toml", dir);
+  stat(path, &st);
+  uint64_t v[4] = {(uint64_t)st.st_mtim.tv_sec, (uint64_t)st.st_mtim.tv_nsec, (uint64_t)st.st_size, 0};
+  for (const char *c = id; *c; c++) v[3] = v[3] * 131 + (unsigned char)*c;
+  for (int i = 0; i < 4; i++) *k = (*k ^ v[i]) * 0x100000001b3ull; /* FNV-style mixing */
+}
+static void describe_library_cached(struct lw_buf *b) {
+  static char *json;
+  static uint64_t key;
+  uint64_t k = 0xcbf29ce484222325ull;
+  lw_wallpaper_each(library_key, &k);
+  if (!json || k != key) {
+    struct lw_buf lib = {0};
+    lw_buf_printf(&lib, "%s", "");
+    lw_wallpaper_each(describe_library, &lib);
+    if (lib.n && lib.s[lib.n - 1] == ',') lib.s[--lib.n] = 0;
+    free(json);
+    json = lib.s, key = k;
+  }
+  lw_buf_printf(b, "%s", json ? json : "");
+}
+
 void lw_engine_describe(struct lw_buf *b) {
   char val[OPT_TEXT];
   lw_buf_printf(b, "{\"enabled\":%s,\"still\":%s,\"paused\":%s,\"current\":", lw_engine_on() ? "true" : "false",
@@ -799,19 +857,36 @@ void lw_engine_describe(struct lw_buf *b) {
     lw_buf_json(b, info->title);
     lw_buf_printf(b, ",\"description\":");
     lw_buf_json(b, info->description);
-    lw_buf_printf(b, ",\"fps\":%g,\"fps_default\":%g,\"scale\":%g,\"scale_default\":%g,\"gpu_ms\":%.2f,\"state\":\"%s\",\"params\":[",
-                  info->fps, info->def_fps, info->scale, info->def_scale, o->gpu_ms, o->paused ? o->pause_reason : "running");
-    static const char *types[] = {"float", "int", "bool", "choice", "bits", "color"};
+    lw_buf_printf(b, ",\"fps\":%g,\"fps_default\":%g,\"fps_active\":%g,\"fps_active_default\":%g,\"scale\":%g,\"scale_default\":%g,"
+                     "\"gpu_ms\":%.2f,\"state\":\"%s\",\"params\":[",
+                  info->fps, info->def_fps, info->fps_active, info->def_fps_active, info->scale, info->def_scale, o->gpu_ms,
+                  o->paused ? o->pause_reason : "running");
+    static const char *types[] = {"float", "int", "bool", "choice", "bits", "color", "text"};
     for (int i = 0; i < info->nparams; i++) {
       struct lw_param *p = &info->params[i];
       lw_buf_printf(b, "%s{\"name\":\"%s\",\"type\":\"%s\",\"label\":", i ? "," : "", p->name, types[p->type]);
       lw_buf_json(b, p->label);
       lw_buf_printf(b, ",\"description\":");
       lw_buf_json(b, p->desc);
-      lw_param_format(p, p->value, val);
-      lw_buf_printf(b, ",\"value\":%s%s%s", p->type == LW_P_COLOR ? "\"" : "", val, p->type == LW_P_COLOR ? "\"" : "");
-      lw_param_format(p, p->def, val);
-      lw_buf_printf(b, ",\"default\":%s%s%s", p->type == LW_P_COLOR ? "\"" : "", val, p->type == LW_P_COLOR ? "\"" : "");
+      lw_buf_printf(b, ",\"group\":");
+      lw_buf_json(b, p->group);
+      lw_buf_printf(b, ",\"when\":");
+      lw_buf_json(b, p->when);
+      if (p->type == LW_P_TEXT) {
+        lw_buf_printf(b, ",\"value\":");
+        lw_buf_json(b, p->text[0]);
+        lw_buf_printf(b, ",\"default\":");
+        lw_buf_json(b, p->text[1]);
+        if (p->file[0]) {
+          lw_buf_printf(b, ",\"file\":");
+          lw_buf_json(b, p->file);
+        }
+      } else {
+        lw_param_format(p, p->value, val);
+        lw_buf_printf(b, ",\"value\":%s%s%s", p->type == LW_P_COLOR ? "\"" : "", val, p->type == LW_P_COLOR ? "\"" : "");
+        lw_param_format(p, p->def, val);
+        lw_buf_printf(b, ",\"default\":%s%s%s", p->type == LW_P_COLOR ? "\"" : "", val, p->type == LW_P_COLOR ? "\"" : "");
+      }
       lw_buf_printf(b, ",\"min\":%g,\"max\":%g,\"step\":%g,\"bits\":%d,\"options\":[", p->min, p->max, p->step, p->bits);
       for (int k = 0; k < p->nopt; k++) {
         if (k) lw_buf_printf(b, ",");
@@ -838,8 +913,7 @@ void lw_engine_describe(struct lw_buf *b) {
   lw_buf_printf(b, "],\"thumbs\":");
   lw_buf_json(b, thumbs);
   lw_buf_printf(b, ",\"library\":[");
-  lw_wallpaper_each(describe_library, b);
-  if (b->s[b->n - 1] == ',') b->n--;
+  describe_library_cached(b);
   lw_buf_printf(b, "]");
   lw_buf_printf(b, ",\"config\":[");
   for (int i = 0; i < NOPTS; i++) {
@@ -881,6 +955,11 @@ int lw_engine_stats(char *out, size_t len) {
     n += (size_t)snprintf(out + n, len - n,
                           "%-10s %-12s %5.1f fps (cap %g)  frame %5.2f ms, worst %5.2f  gpu %5.2f ms  cpu %4.1f%%  %dx%d",
                           o->name, o->wp_id, o->m_fps, o->fps, o->m_frame_ms, o->m_max_ms, o->gpu_ms, o->m_cpu, o->bw, o->bh);
+    n += (size_t)snprintf(out + n, len - n, "  partial %.0f%% (age %d", o->m_partial * 100, o->m_age);
+    static const char *why[4] = {"age", "moving", "glass", "wallpaper"};
+    for (int k = 0; k < 4; k++)
+      if (o->m_full_why[k]) n += (size_t)snprintf(out + n, len - n, ", whole: %s %d", why[k], o->m_full_why[k]);
+    n += (size_t)snprintf(out + n, len - n, ")");
     float cov = lw_wallpaper_coverage(o->wp);
     if (cov >= 0) n += (size_t)snprintf(out + n, len - n, "  filled %.0f%%", cov * 100);
     if (lw_wallpaper_sound(o->wp) > 0 || E.sys.audio_running)
@@ -900,6 +979,11 @@ int lw_engine_status_json(char *buf, size_t len) {
   char plugin[16];
   lw_plugin_status(plugin, sizeof plugin);
   P("\"plugin\":\"%s\",", plugin); /* Kinetic's Hyprland plugin: window glass and the light */
+  const float *wx = E.sys.weather_to; /* the latest reading (mod_weather), known: fresh enough to count */
+  P("\"weather\":{\"clouds\":%.2f,\"rain\":%.2f,\"thunder\":%.2f,\"known\":%s,\"sunrise\":%.2f,\"sunset\":%.2f,"
+    "\"wind\":%.2f,\"temperature\":%.1f},", wx[0], wx[1], wx[2], wx[3] > 0 ? "true" : "false", wx[4], wx[5], wx[6], wx[7]);
+  P("\"sun\":{\"sunrise\":%.2f,\"sunset\":%.2f,\"latitude\":%.2f,\"longitude\":%.2f,\"from\":\"%s\"},", E.sys.sun[0],
+    E.sys.sun[1], E.sys.sun_lat, E.sys.sun_lon, E.sys.sun_from ? E.sys.sun_from : "");
   P("\"on_battery\":%s,\"battery\":%.2f,\"audio\":%s,\"uptime\":%.0f,\"outputs\":[", E.sys.on_battery ? "true" : "false",
     E.sys.has_battery ? E.sys.battery : -1.0f, E.sys.audio_running ? "true" : "false", lw_now() - E.started);
   for (struct lw_output *o = E.outputs; o; o = o->next) {

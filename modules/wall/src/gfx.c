@@ -17,7 +17,21 @@ static GLuint compile(GLenum type, const char *src, char *err, size_t errlen) {
   GLint ok = 0;
   glGetShaderiv(s, GL_COMPILE_STATUS, &ok);
   if (!ok) {
-    if (err) glGetShaderInfoLog(s, (GLsizei)errlen, NULL, err);
+    if (err && errlen) {
+      /* the errors, not the warnings before them: a long list of warnings would leave no room */
+      GLint n = 0;
+      glGetShaderiv(s, GL_INFO_LOG_LENGTH, &n);
+      char *log = malloc(n > 0 ? (size_t)n + 1 : 1);
+      log[0] = 0;
+      if (n > 0) glGetShaderInfoLog(s, n, NULL, log);
+      size_t used = 0;
+      err[0] = 0;
+      for (char *save = NULL, *line = strtok_r(log, "\n", &save); line; line = strtok_r(NULL, "\n", &save))
+        if (!strcasestr(line, "warning") && used + 2 < errlen)
+          used += (size_t)snprintf(err + used, errlen - used, "%s%s", used ? "\n" : "", line);
+      if (!err[0]) snprintf(err, errlen, "%s", log);
+      free(log);
+    }
     glDeleteShader(s);
     return 0;
   }
@@ -154,15 +168,16 @@ bool lw_gl_has_ext(const char *name) {
 }
 
 bool lw_background_is_video(void) {
-  char link[LW_PATH], real[LW_PATH];
+  char link[LW_PATH];
   lw_dir_omarchy(link, "background");
-  if (!realpath(link, real)) return false;
+  char *real = realpath(link, NULL); /* a buffer of our own would have to hold PATH_MAX */
+  if (!real) return false;
   const char *dot = strrchr(real, '.');
-  if (!dot) return false;
-  static const char *video[] = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".gif", NULL};
-  for (int i = 0; video[i]; i++)
-    if (!strcasecmp(dot, video[i])) return true;
-  return false;
+  bool video = false;
+  static const char *exts[] = {".mp4", ".webm", ".mkv", ".mov", ".avi", ".m4v", ".gif", NULL};
+  for (int i = 0; dot && exts[i]; i++) video |= !strcasecmp(dot, exts[i]);
+  free(real);
+  return video;
 }
 
 void lw_background_refresh(struct lw_sys *sys) {

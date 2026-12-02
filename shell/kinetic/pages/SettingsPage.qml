@@ -9,7 +9,7 @@ import "../components"
 Column {
   id: page
   property var ctx: null
-  spacing: Style.space(10)
+  spacing: Style.space(12)
 
   property bool confirmUpdate: false   // Update was clicked once: it restarts the bar and the app
 
@@ -56,131 +56,134 @@ Column {
   }
 
   // ---------- updates ----------
-  PanelSectionHeader { text: page.ctx.tr("settings.updates"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-  PlainText {
-    width: parent.width
-    text: page.ctx.tr("settings.installed").replace("%1", page.mine.version || "?")
+  SettingsCard {
+    ctx: page.ctx
+    title: page.ctx.tr("settings.updates")
+    about: page.ctx.tr("settings.installed").replace("%1", page.mine.version || "?")
       + (page.mine.commit ? " · " + (page.mine.branch || "") + " @ " + page.short(page.mine.commit) : "")
       + (page.mine.dirty ? " · " + page.ctx.tr("settings.localChanges") : "")
-    opacity: 0.7
-    font.pixelSize: Style.font.bodySmall
+    resettable: false
+    rows: [page.branchItem(), page.ctx.appSetting("updateCheck")]
+            .filter(function(it) { return it !== null })
+            .map(function(it) { return { item: it, kind: "settings" } })
+    footer: [
+      PlainText {
+        width: parent.width
+        text: page.status()
+        color: page.ctx.updateWaiting || page.ctx.updateStatus === "failed" || page.ctx.updateStatus === "error"
+          ? page.ctx.accent : page.ctx.fg
+      },
+      PlainText {
+        width: parent.width
+        visible: page.ctx.updateStatus === "failed"
+        text: page.ctx.tr("settings.log").replace("%1", page.ctx.updateLog)
+        opacity: 0.6
+        font.pixelSize: Style.font.caption
+      },
+      Column { // what the update brings
+        width: parent.width
+        visible: changes.count > 0
+        spacing: Style.space(2)
+        Repeater {
+          id: changes
+          model: page.ctx.updateStatus === "available" ? (page.u.changes || []).slice(0, 12) : []
+          delegate: PlainText {
+            required property var modelData
+            width: parent.width
+            text: "·  " + String(modelData)
+            opacity: 0.7
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
+      },
+      PlainText {
+        width: parent.width
+        visible: !!page.u.checked
+        text: page.ctx.tr("settings.checkedAt").replace("%1", Qt.formatDateTime(new Date((page.u.checked || 0) * 1000), "yyyy-MM-dd hh:mm"))
+        opacity: 0.45
+        font.pixelSize: Style.font.caption
+      },
+      Row {
+        spacing: Style.space(8)
+        Button {
+          visible: !page.confirmUpdate
+          text: page.ctx.tr("settings.checkNow")
+          iconText: "󰑐"
+          bordered: true
+          enabled: !page.ctx.updateChecking && page.ctx.updateStatus !== "updating"
+          foreground: page.ctx.fg
+          fontFamily: page.ctx.fontFamily
+          onClicked: { page.ctx.checkUpdates(); page.ctx.refreshBranches() }
+        }
+        Button {
+          visible: page.ctx.updateWaiting && !page.confirmUpdate && !page.ctx.updateChecking
+          text: page.ctx.tr("settings.update")
+          iconText: "󰚰"
+          bordered: true
+          foreground: page.ctx.accent
+          fontFamily: page.ctx.fontFamily
+          onClicked: page.confirmUpdate = true
+        }
+        PlainText {
+          visible: page.confirmUpdate
+          anchors.verticalCenter: parent.verticalCenter
+          text: page.ctx.tr("settings.updateSure")
+        }
+        Button {
+          visible: page.confirmUpdate
+          text: page.ctx.tr("settings.updateConfirm")
+          bordered: true
+          foreground: page.ctx.accent
+          fontFamily: page.ctx.fontFamily
+          onClicked: { page.confirmUpdate = false; page.ctx.applyUpdate() }
+        }
+        Button {
+          visible: page.confirmUpdate
+          text: page.ctx.tr("settings.cancel")
+          bordered: true
+          foreground: page.ctx.fg
+          fontFamily: page.ctx.fontFamily
+          onClicked: page.confirmUpdate = false
+        }
+      }
+    ]
   }
-  SettingRow {
-    visible: page.branchItem() !== null
+
+  // ---------- about ----------
+  SettingsCard {
     ctx: page.ctx
-    item: page.branchItem() || ({})
-    kind: "settings"
-  }
-  SettingRow {
-    visible: page.ctx.appSetting("updateCheck") !== null
-    ctx: page.ctx
-    item: page.ctx.appSetting("updateCheck") || ({})
-    kind: "settings"
-  }
-  PlainText {
-    width: parent.width
-    text: page.status()
-    color: page.ctx.updateWaiting || page.ctx.updateStatus === "failed" || page.ctx.updateStatus === "error"
-      ? page.ctx.accent : page.ctx.fg
-  }
-  PlainText {
-    width: parent.width
-    visible: page.ctx.updateStatus === "failed"
-    text: page.ctx.tr("settings.log").replace("%1", page.ctx.updateLog)
-    opacity: 0.6
-    font.pixelSize: Style.font.caption
-  }
-  Repeater { // what the update brings
-    model: page.ctx.updateStatus === "available" ? (page.u.changes || []).slice(0, 12) : []
-    delegate: PlainText {
-      required property var modelData
-      width: page.width
-      text: "·  " + String(modelData)
+    title: page.ctx.tr("settings.about")
+    resettable: false
+    PlainText { width: parent.width; text: page.ctx.tr("settings.version").replace("%1", page.mine.version || "?") }
+    PlainText { width: parent.width; text: page.ctx.tr("settings.license"); opacity: 0.7; font.pixelSize: Style.font.bodySmall }
+    PlainText {
+      width: parent.width
+      visible: !!page.mine.source
+      text: page.ctx.tr("settings.source").replace("%1", page.mine.source || "")
       opacity: 0.7
       font.pixelSize: Style.font.bodySmall
     }
   }
-  PlainText {
-    width: parent.width
-    visible: !!page.u.checked
-    text: page.ctx.tr("settings.checkedAt").replace("%1", Qt.formatDateTime(new Date((page.u.checked || 0) * 1000), "yyyy-MM-dd hh:mm"))
-    opacity: 0.45
-    font.pixelSize: Style.font.caption
-  }
-  Row {
-    spacing: Style.space(8)
-    Button {
-      visible: !page.confirmUpdate
-      text: page.ctx.tr("settings.checkNow")
-      bordered: true
-      enabled: !page.ctx.updateChecking && page.ctx.updateStatus !== "updating"
-      foreground: page.ctx.fg
-      fontFamily: page.ctx.fontFamily
-      onClicked: { page.ctx.checkUpdates(); page.ctx.refreshBranches() }
-    }
-    Button {
-      visible: page.ctx.updateWaiting && !page.confirmUpdate && !page.ctx.updateChecking
-      text: page.ctx.tr("settings.update")
-      bordered: true
-      foreground: page.ctx.accent
-      fontFamily: page.ctx.fontFamily
-      onClicked: page.confirmUpdate = true
-    }
-    PlainText {
-      visible: page.confirmUpdate
-      anchors.verticalCenter: parent.verticalCenter
-      text: page.ctx.tr("settings.updateSure")
-    }
-    Button {
-      visible: page.confirmUpdate
-      text: page.ctx.tr("settings.updateConfirm")
-      bordered: true
-      foreground: page.ctx.accent
-      fontFamily: page.ctx.fontFamily
-      onClicked: { page.confirmUpdate = false; page.ctx.applyUpdate() }
-    }
-    Button {
-      visible: page.confirmUpdate
-      text: page.ctx.tr("settings.cancel")
-      bordered: true
-      foreground: page.ctx.fg
-      fontFamily: page.ctx.fontFamily
-      onClicked: page.confirmUpdate = false
-    }
-  }
-
-  // ---------- about ----------
-  PanelSectionHeader { text: page.ctx.tr("settings.about"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-  PlainText { width: parent.width; text: page.ctx.tr("settings.version").replace("%1", page.mine.version || "?") }
-  PlainText { width: parent.width; text: page.ctx.tr("settings.license"); opacity: 0.7; font.pixelSize: Style.font.bodySmall }
-  PlainText {
-    width: parent.width
-    visible: !!page.mine.source
-    text: page.ctx.tr("settings.source").replace("%1", page.mine.source || "")
-    opacity: 0.7
-    font.pixelSize: Style.font.bodySmall
-  }
 
   // ---------- attributions ----------
-  PanelSectionHeader { text: page.ctx.tr("settings.attributions"); foreground: page.ctx.fg; fontFamily: page.ctx.fontFamily }
-  PlainText {
-    width: parent.width
-    text: page.ctx.tr("settings.attributionsAbout").replace("%1", "~/.local/share/kinetic/THIRD-PARTY.md")
-    opacity: 0.7
-    font.pixelSize: Style.font.bodySmall
-  }
-  Repeater {
-    model: ["layerShell", "hyprland", "lowbias", "artOfCode", "omarchy", "builtWith"]
-    delegate: Column {
-      required property var modelData
-      width: page.width
-      spacing: Style.space(2)
-      PlainText { width: parent.width; text: page.ctx.tr("attr." + modelData + ".name"); font.bold: true }
-      PlainText {
+  SettingsCard {
+    ctx: page.ctx
+    title: page.ctx.tr("settings.attributions")
+    about: page.ctx.tr("settings.attributionsAbout").replace("%1", page.ctx.home + "/THIRD-PARTY.md")
+    resettable: false
+    Repeater {
+      model: ["layerShell", "hyprland", "lowbias", "artOfCode", "filmic", "noaa", "openMeteo", "omarchy", "builtWith"]
+      delegate: Column {
+        required property var modelData
         width: parent.width
-        text: page.ctx.tr("attr." + modelData + ".what")
-        opacity: 0.7
-        font.pixelSize: Style.font.bodySmall
+        spacing: Style.space(2)
+        PlainText { width: parent.width; text: page.ctx.tr("attr." + modelData + ".name"); font.bold: true }
+        PlainText {
+          width: parent.width
+          text: page.ctx.tr("attr." + modelData + ".what")
+          opacity: 0.7
+          font.pixelSize: Style.font.bodySmall
+        }
       }
     }
   }

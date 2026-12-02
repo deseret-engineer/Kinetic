@@ -9,6 +9,203 @@ anything may change between releases.
 
 ### Added
 
+- Kinetic is an Omarchy shell plugin, `deseret-engineer.kinetic`, ready for
+  Omarchy's plugin directory: `omarchy plugin add
+  https://github.com/deseret-engineer/Kinetic.git --enable` installs it,
+  `omarchy plugin update` updates it, `omarchy plugin remove` removes it, and
+  `omarchy plugin validate` accepts it. The bar widget and the app are one
+  plugin now; they were two, `kinetic` and `kinetic.app`.
+- `kinetic setup` sets up everything Kinetic runs outside the shell, from the
+  plugin's folder: the engine and the Hyprland plugin (built from source), the
+  user service, the pill bar, the commands, the launcher entry, the menu rows
+  and the hooks. The app asks before the first setup, on its new Set up page,
+  and setup runs again by itself after an update of the plugin.
+  `kinetic setup status` says whether it is current, and its log is in
+  `~/.local/state/kinetic/setup.log`. An earlier Kinetic is moved over: its
+  bar widget keeps its place under the new id.
+- Removing the plugin removes Kinetic. Setup keeps an uninstaller outside the
+  plugin's folder; the app runs it whenever it unloads, and it acts only once
+  the folder is gone. It takes the engine and its service, the pill bar, the
+  Hyprland plugin and files, the terminals' backgrounds, the menu rows, the
+  hooks and the commands, and gives the bar back to Omarchy. Your settings stay.
+  The engine's service won't start without the plugin, so a folder removed
+  while the shell wasn't running is cleaned up at the next login.
+  `kinetic uninstall [--purge]` does the same from a terminal, plugin included.
+- `wall`: Omarchy, a new wallpaper and a tour of the engine. Omarchy's mark,
+  its icon's 15 × 15 blocks, floats in 3D over a sea that mirrors it: glass that
+  shows the sky behind it bent by its rounded edges, blue a little more than
+  red (holding your battery's charge as a liquid, if you like), chrome, neon,
+  solid or a flickering hologram, in your theme's accent, its colors, Omarchy's
+  green or your own. The sky follows the hour, live by your clock or set: the
+  sun crosses it and sets ahead of you, its light runs across the water as a
+  column of glints, and at night the stars come out and the moon, in tonight's
+  phase, hangs low to the right of the mark and lights its own path on the sea.
+  The sun rises, climbs and sets as it does where you are on today's date
+  (worked out on your machine from Omarchy's weather location, or your time
+  zone's until it is known); a set hour is an hour of an even day, so a preset
+  looks the same in any season. Clouds, rain or snow and storms with lightning
+  are yours to set, or live from the weather at Omarchy's weather location.
+  Volumetric clouds (a switch) heap up like cumulus with flat bottoms and
+  rounded tops, lit through by the sun or the moon: shaded underneath, silver
+  toward the light, warm at golden hour, moonlit at night with the stars
+  between them; they are drawn a little each frame, so no frame costs more for
+  them. Rain rings the sea or runs down a window in front of you
+  that fogs up, or both. The sky can be your Omarchy background instead,
+  mirrored in the sea. One switch, Everything live, makes the hour, the sky,
+  the weather and the moon follow the real ones.
+  - On a workspace switch (or a theme change, a beat, a click: your choice) the
+    mark fizzes into tens of thousands of particles where it is and comes
+    straight back, breaks into its 95 blocks tumbling, turns, flips, dives into
+    the sea and rises, glitches, or picks one at random, in 0.1 to 5 seconds.
+    Its pace (smooth, snappy: a burst that settles back, or steady: out,
+    holding, back), its strength (how far the pieces fly, how deep it dives, how
+    hard it glitches), how many times it turns or flips and which way, and
+    whether a glitch tears the whole picture or only the logo are yours to
+    set. Lights on the water, one per workspace, can glow for the one you are
+    on (off to start with).
+  - It can turn toward the pointer or follow it around, and a click rings the
+    water. With sound on, you choose what moves with it: the glow, the sea, a
+    15-band equalizer standing out of the mark's face, the camera, lightning on
+    the beat.
+  - Looks: an old CRT (curve, scanlines, aperture grille, shadow or slot mask,
+    color fringes), halftone dots (circles, squares, diamonds, lines, crosses
+    or rings, on a square or hexagonal screen, any angle, size, contrast,
+    softness and minimum, in the picture's colors, your theme's, ink on paper,
+    or CMYK's four screens), dithering (Bayer, noise or lines), big pixels,
+    ASCII or a worn VHS tape, each mixed in as much as you like; bloom, god
+    rays, filmic tone mapping, grading, vignette and film grain.
+  - Its settings in sections you open and close, with a search over all of them:
+    Everything live on top, then the mark, the sky, the weather, the sea,
+    motion, the camera, Omarchy, sound, the look, the picture and performance,
+    each setting shown only when it applies, and a search that finds a setting
+    in any section (and says what shows one that is hidden); four quality levels and 15
+    presets (Golden hour, Midnight neon,
+    Storm, Rainy window, Snow, Live, Hologram, Newsprint, Pop art, CMYK print,
+    Arcade, Terminal, Low power...). The bundled preset Omarchy puts it under
+    liquid glass islands.
+  - The mark's edges are smooth: each pixel at its edge is covered by how near
+    its ray passes, and highlights on its rounded edges are as wide as a pixel
+    there, so they no longer break into dots or leave a line between blocks.
+  - Built to cost little: the sky is drawn every few frames, and when the
+    camera has moved, into a buffer the sea reads its reflections from; the
+    clouds are fixed to the world, all the way round, and drawn a band a frame;
+    the sea has its own pass at full rows and 2 columns in 5, finished there
+    (glow, tone, vignette) so the picture only reads it, in bands a frame (half
+    of it at 45 fps and more, a quarter at 240, so each part is drawn 60 times
+    a second at least), the far sea (which hardly moves on screen) half as
+    often; the mark is drawn as the 13 boxes it is made of, again only once it
+    has moved most of a pixel; the picture is drawn only where it changed,
+    with a half-precision filmic curve, and a transition redraws only where it
+    plays (all of it only for the cubes and a whole-picture glitch); the
+    particles and cubes cost nothing until a transition plays. It runs steadily
+    at the engine's frame rate cap (60 unless you raise it). At 1920 × 1200
+    on high, on a Snapdragon X laptop (Adreno X1-45), in a compositor: 2.1% of
+    the GPU at 30 fps and 2.4% at 60 with the GPU at 550 MHz, where it stays
+    while the wallpaper runs; with its clock capped, 2.9% and 3.4% at 380 MHz
+    and 3.8% and 4.5% at 280 MHz, its lowest; and 2.5–4% of one CPU core. On a
+    240 Hz screen it holds 240 fps (239 at its slowest half second), at 4.5% of
+    the GPU at 550 MHz and 7.5% of one CPU core; 5.6% with volumetric clouds;
+    and on a busy desktop (a workspace switch every four seconds, the pointer
+    moving, clicks) about 9%, with no frame's GPU work over half its time.
+- `wall`: the Omarchy wallpaper's floating logo can be changed (Mark › Logo):
+  Omarchy's mark, a ring, heart, star, diamond or bolt, a few letters of your
+  own (up to 24, on up to three lines), or your own image (PNG, JPEG or WebP:
+  what stands out in it becomes the blocks). Choose or drop the image in the
+  app, or run `kinetic wall logo <shape|image|text>`. Every logo is glass,
+  chrome or neon with the same rounded edges, reflection, particles, cubes and
+  glitch as Omarchy's mark, at the same cost, and Omarchy's mark itself draws
+  exactly as before.
+- `wall`, for wallpaper authors: a `text` setting type (a string, saved like any
+  setting, never compiled into shaders; `file = "image"` asks the app for a
+  picker), and the `@logo` channel, a logo as blocks built by the engine from
+  the `logo`, `logoText` and `logoImage` settings (layout in `src/logo.c`).
+- `wall`: live weather for wallpapers. A wallpaper can let a setting follow the
+  weather (`weather = [...]` in wallpaper.toml, a choice with a `live` option);
+  while one shows with it on `live`, the engine reads the weather every 20
+  minutes through `kinetic-wall-weather` (Open-Meteo, at Omarchy's weather
+  location) and hands shaders `uWeather`: cloud cover, rain and thunder.
+  Nothing goes on the network otherwise. `kinetic-wall status` shows the
+  latest reading. `uWeather2` adds sunrise and sunset there, wind and the
+  temperature. Every reading keeps the place it was for, and the engine works
+  the sun out from it; a wallpaper that follows the sun (`sun = true`) has the
+  helper find the place alone (`kinetic-wall-weather --place`, geo.omarchy.org
+  as Omarchy's weather panel asks it) once a week while Omarchy's weather
+  location has no coordinates.
+- The app searches every setting: Search settings at the top of its sidebar
+  (Ctrl + F) finds a setting of the wallpaper, the bar, motion, glass, the light
+  or the engine by its name or what it does, to change right there, under the
+  page it lives on.
+- `wall`: more for wallpaper authors, in wallpaper.toml (WALLPAPERS.md):
+  - `specialize = true` compiles a wallpaper's choices and switches into its
+    shaders as constants (and each slider's being at zero, `lw_off_<name>`),
+    so the GPU runs only the paths in use; changing one rebuilds the shaders
+    in place, without a blink or a reset. The Omarchy wallpaper runs about a
+    fifth faster for it.
+  - Settings come in groups (`group`), and show only when they apply
+    (`when = "effect=dots|dither & quality!=low"`): the app folds the groups and
+    hides what doesn't apply, the same rules the engine uses to skip passes.
+  - A pass can run only when its `when` holds, only for a while after an event
+    (`active_after = ["workspace", "theme", "click", "beat"]`, `active_for`),
+    at full rate after one and every Nth frame otherwise (with `every`).
+  - A pass marked `uniforms = true` (up to 64 texels) works out per-frame
+    values once on the GPU; every pass after reads them as uniforms
+    (`lw_Frame[i]`), copied on the GPU, never read back.
+  - Up to 16 buffers and 12 channels (`iChannel0`..`iChannel11`), and more than
+    that is an error rather than passes quietly dropped; `audio = "optional"`
+    listens only while a setting asks for sound; `uThemeAge`, the seconds since
+    the theme changed; chips labeled from `options` on a bits setting.
+  - `scissor = N`: a geometry pass draws, and clears, only inside the rectangle
+    the uniforms pass worked out (`lw_Frame[N]`), read back a frame or two late
+    without ever waiting on the GPU: a mark that fills a fifth of the screen no
+    longer clears and writes the whole of it.
+  - `mipmap = N` keeps a buffer's smaller copies to N levels (each one costs a
+    copy every time it is drawn); `format = "r11g11b10f"`, three floats in 32
+    bits, for big HDR buffers at half the memory traffic of rgba16f.
+  - `iScreen`, the size of the picture the wallpaper makes, in every pass;
+    `LW_FRAGMENT`, `LW_VERTEX` and `LW_GEOMETRY` defined by stage, so common
+    code can hold what only one stage compiles; `lw_hears`, whether the
+    wallpaper listens to sound now, compiled in when it specializes: what
+    reacts to sound costs nothing while nothing is heard.
+  - `active_after = ["pointer"]`: at full rate while the pointer moves.
+  - A pass drawn every Nth frame runs every frame for half a second after a
+    setting changes, so the change shows at once.
+  - Drawn only where it changed: `damage` on the image (a rectangle of
+    `lw_Frame` it changes by itself) and on passes (all, none, or their own
+    rectangle) has the engine draw only what changed since the frame the swap
+    chain's buffer holds (its buffer age), and tell the compositor only that;
+    `phase` lets passes that change all of it share their frames.
+  - `fps_active`: faster for a moment while something moves (after a switch, a
+    click, a beat, the pointer), then back; `@fps_active` per wallpaper in the
+    app's Performance section. `every_fps` keeps passes drawn every few frames
+    at their pace in seconds at any frame rate, and `hz` caps a pass's updates.
+  - `interlace = true`: at 45 fps and more a scissor pass draws its rectangle
+    in bands, one a frame, as many as keep each drawn 60 times a second (two up
+    to 150 fps, four at 240), and `slow = f` the top f of it half as often;
+    `slices = N` draws a full-screen buffer a band at a time, N in turn, `every`
+    frames apart (in place: costly fields such as volumetric clouds never make
+    a costly frame), and whole when its events come; `moved = N`
+    draws a pass as soon as what it draws has moved most of a pixel on screen,
+    not on a timer; `scale = [x, y]` scales a buffer's columns and rows
+    apart; `samples = N` draws a geometry pass multisampled;
+    `format = "rgb10a2"` keeps a finished picture in 32 bits without banding.
+  - `uSun`, the sun where you are today (sunrise, sunset, its height), worked
+    out by the engine for every wallpaper; `sun = true` lets one ask for a
+    closer place than the time zone's (see Live weather).
+  - `kinetic-wall bench <id> --fps 30` paces the frames as a display would and
+    reports the share of the time the GPU is busy with them (what nvtop shows),
+    the clock it ran at, and what a frame costs at full clock (the driver's
+    own counters). `thumbnail ... --since-switch <s>` shows what a wallpaper
+    does that long after a workspace switch; `bench --passes` adds each pass's
+    GPU time, and `KINETIC_DAMAGE_DEBUG=1` what each frame changed and drew;
+    `bench --events` plays a workspace switch, the pointer moving and a click
+    every four seconds and reports each frame's GPU time (median, 99th
+    percentile, worst); `KINETIC_CPU_DEBUG=1` logs the drawing thread's CPU
+    time a frame, by phase.
+    `KINETIC_GL_DEBUG=1` prints the
+    driver's messages (with Mesa's freedreno and `FD_MESA_DEBUG=shaderdb`, each
+    shader's instruction counts). A shader that does not compile shows its
+    errors, no longer hidden behind its warnings.
+
 - `glass`: the tint's color is yours to choose (Tint color, `kinetic glass tint`,
   `glass_tint_color`): none for clear glass, the theme's background, its accent, or any color, picked
   in the app as the bar's tint is (names, the theme's palette, or a hex). It was
@@ -34,6 +231,63 @@ anything may change between releases.
   and whole.
 
 ### Changed
+
+- `motion`: out of the box a workspace switch slides in 200 ms (was 450),
+  passes through the workspaces in between when you jump several (with the
+  switches at the same time), and the wallpaper pans 0.01 of a screen (was
+  0.25). Settings you made stay.
+- `wall`, Omarchy: on a switch the mark glitches by default (the mark alone, the
+  sky and the sea holding still but its reflection), in 0.3 s (it fizzed into
+  particles in 1.6 s); the glint across the mark when the window focus changes
+  is off by default, and can come now and then (about one change in five) or
+  every time.
+- `wall`, Omarchy: the glitch shows in the water. The reflection tears and pulls
+  its colors apart as the mark does, row for row (rows are counted from the
+  water line both ways), with a glitch over the whole picture or on the mark
+  alone.
+- The app's settings come in cards, one per section, each with how many of its
+  settings you changed and a Reset for all of them. Rows line up their
+  controls in one column, a dot marks a changed setting, its reset says what it
+  goes back to, and you can click a number to type one.
+- The wallpaper's settings come in sections you open and close by their
+  headers, several at once and as you left them for each wallpaper, with each
+  section's changed count and Reset on its header, and Expand all / Collapse
+  all.
+- A search at the top of the wallpaper's settings, in the app and the bar's
+  panel, finds a setting in any section, including one hidden until another is
+  on. The app's sidebar still searches every setting of Kinetic.
+- The Motion and Glass pages lead with their on/off switch; presets, Modules
+  and Presets are cards too, and each module has a button to its settings.
+- Sliders in the app follow the theme's colors.
+- `wall`: a setting that changes a wallpaper's shaders (`specialize`) no longer
+  stops the picture while they build: they are built on a thread of their own
+  with its own GL context, finished there (the driver's part too), and go in
+  together; the ones before are let go a moment later, a frame at a time. A
+  change used to freeze the Omarchy wallpaper for about half a second, and now
+  costs a frame at most, at 240 Hz. `KINETIC_BUILD_INLINE=1` builds them in place as before.
+- Kinetic runs from its plugin's folder. There's no second copy of the suite
+  in `~/.local/share/kinetic` any more, so the app, the bar widget and
+  `kinetic` are always the same version. The commands in `~/.local/bin` are
+  small scripts that run the plugin's.
+- The app and the bar widget load straight from the plugin's files, with
+  nothing generated (`KineticEnv.js`, `schema.js`), so they load before setup
+  and after any update. They read the option schemas from the modules' own
+  `schema.json` as those change.
+- The engine builds in `~/.cache/kinetic/build`, never inside the plugin's
+  folder: the shell reloads a plugin on every change there. Setup installs
+  and restarts the engine only when it has changed, so an update that leaves
+  the engine alone doesn't make the wallpaper blink.
+- `install.sh` installs the copy it runs from as the plugin, then sets it up.
+  From a git clone, the plugin is a checkout of the clone's commit, with any
+  uncommitted changes on top, tracking the clone's remote. `--link` links a
+  working copy in instead.
+- `kinetic update` updates the plugin's checkout in place, then runs setup.
+  It moves only forward or to another branch, never over changes of your own,
+  and only after Omarchy's plugin check, which it rolls back from if the
+  check refuses. It no longer keeps a clone of its own in `~/.cache`. It
+  refuses a branch from before Kinetic was a plugin.
+- `glass`: the Hyprland plugin is rebuilt when Kinetic brings a new one, not
+  only for a new Hyprland.
 
 - `glass`: window glass costs the GPU less, with the same picture. The slope of
   the bend is worked out only in the bevel, not across a window's flat middle,
@@ -70,6 +324,65 @@ anything may change between releases.
   Kinetic update that follows Omarchy can arrive.
 
 ### Fixed
+
+- `wall`: at high refresh rates a frame now and then waited for a timer and
+  missed its refresh (a dropped frame every few seconds at 240 Hz): a frame
+  callback that comes a little early draws, within half the display's refresh
+  period.
+- `wall`: the FPS monitor drew the whole wallpaper every frame, doubling its
+  cost while you watched it; only its own panel is drawn again now.
+- `wall`: the glass under the bar was drawn again every frame, with the
+  wallpaper under it, which at 60 fps cost half as much again as the Omarchy
+  wallpaper itself. It is drawn again only when what is under it changed (or
+  the glass did).
+- `wall`: with the frame rate cap set above the screen's refresh rate (240 on a
+  60 Hz panel), the engine planned for frames it never drew: the sea came in
+  quarters, each drawn 15 times a second, with seams between them, and the slow
+  scenery fell behind. It goes by the rate it really draws at now.
+- `wall`: while the app was open the wallpaper stalled for about 90 ms every two
+  seconds: describing the engine to it read every wallpaper's wallpaper.toml.
+  That list is kept now, and read again only when a wallpaper is added, removed
+  or changed.
+- `wall`: `kinetic-wall stats` shows the share of frames drawn only where they
+  changed, the buffer age, and why any were drawn whole.
+- `wall`: `kinetic wall param <name> default` puts a setting back to the
+  wallpaper's own; for `@fps` it used to mean 0, drawing only on a change.
+- `wall`: giving memory back after a GL context renewal took the drawing
+  thread up to 30 ms; it is done on the build thread.
+- A setting saved in a config file but equal to its default no longer counts
+  as changed.
+- The app showed a bits setting's value as the numbers of its chips ("01"); it
+  names them now ("switch, theme"). Acronyms among a setting's options are in
+  capitals (CRT, VHS, ASCII, CMYK), not "Crt".
+
+- `wall`: adaptive resolution shrank the picture to 40% on GPUs that slow
+  their clock when there is little to do (the Snapdragon X's Adreno, among
+  others): the slower clock made each frame take longer, which read as over
+  budget, which lowered the load and the clock again. A frame's cost is now
+  measured at the GPU's full clock (the driver's own counters), or, where the
+  driver doesn't tell, the resolution drops only while frames are late.
+
+- `wall`: a wallpaper with more than 8 buffers or 8 channels lost the rest
+  without a word (a later pass then failed as "not a buffer name").
+- `wall`: a long wallpaper path or background link could overflow the stack
+  while being resolved; an image too large to hold, or a WebP with a broken
+  header, was not refused before it was decoded.
+- `wall`: a wallpaper's noise (`lw_noise`, `lw_fbm`) could read another texture
+  for the rest of a frame: the engine built a buffer's mipmaps, and made new
+  buffers, on whatever texture unit was active, which after a pass with no
+  channels was the noise's. It now does its own texture work on a unit no
+  shader reads.
+- `wall`: a buffer that updates every Nth frame (`every`) is drawn at once when
+  it is new or resized, instead of staying empty until its turn.
+- `kinetic setup`'s log (shown on the app's Set up page when setup stops) no
+  longer holds the terminal's bold codes.
+- `install.sh` and the uninstaller knew whether the Omarchy shell was running
+  only by asking it in quiet mode, which always answers yes.
+- Every change Kinetic makes to `shell.json` (`kinetic bar`, presets, setup)
+  waits for the file to read whole, and refuses rather than guess when it
+  doesn't. The shell saves the file in place, and Omarchy's helper read a
+  half-written file as no settings, writing its defaults over the bar layout,
+  the dock and the pill. Only `install.sh` guarded against this before.
 
 - `bar`: the pill bar was stuck on its build from before Omarchy 4.6.0rc2,
   whose bar rewrote the line the pill read its settings beside; the rebuild
