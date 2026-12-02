@@ -186,8 +186,10 @@ GitLab and Codeberg links work too, and any https git link ending in `.git`.
 Modules that need yours can list it in their `requires` with that link as the
 `source`. Tag versions in `module.json` as you go: `requires` can ask for one.
 
-Keep a module to its own folder: no links (symlinks), under 4000 files and
-64 MB. Kinetic refuses archives with paths that leave the folder.
+Keep a module to its own folder: no links (symlinks), under 4000 files, 5000
+files and folders together, and 64 MB. An archive is checked against these as
+its index is read, before anything is unpacked, and may itself be at most about
+80 MB. Kinetic refuses archives with paths that leave the folder.
 
 ## Trust
 

@@ -24,10 +24,14 @@ A source is a GitHub link (https://github.com/owner/repo, optionally
 .zip / .tar.gz / .tar.xz archive. Fetching runs nothing from the module:
 installing does, so nothing is installed without a yes.
 """
+import bz2
+import gzip
 import json
+import lzma
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
@@ -52,12 +56,29 @@ RESERVED = {"help", "version", "modules", "module", "app", "panel", "status", "r
 RESERVED_PAGES = {"modules", "settings"}
 # Semantic Versioning (semver.org): MAJOR.MINOR.PATCH, an optional -pre.release and +build.
 # MINOR and PATCH may be left out (1.2 is 1.2.0), as in a requirement such as >=1.2.
-VERSION = re.compile(r"^(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,2}(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")
-MAX_FILES, MAX_BYTES, MAX_DEPTH = 4000, 64 * 1024 * 1024, 8
+VERSION = re.compile(r"^(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,2}"  # MAJOR, then MINOR and PATCH
+                     r"(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"  # -pre.release
+                     r"(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")  # +build
+MAX_DEPTH = 8  # how deep dependencies may nest
 
 
 class Refused(Exception):
-    pass
+    """Something Kinetic won't do, with the reason to show the user."""
+
+
+def read_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+
+
+def needs(m, mid):
+    """Whether module manifest `m` can't work without module `mid` (an optional requirement doesn't count)."""
+    return any(r["id"] == mid and not r["optional"] for r in m["requires"])
 
 
 def kinetic_version():
@@ -114,7 +135,7 @@ def load_manifest(d, builtin=False):
     path = os.path.join(d, "module.json")
     if os.path.isfile(path):
         try:
-            m = json.load(open(path, encoding="utf-8"))
+            m = read_json(path)
         except (OSError, ValueError) as e:
             raise Refused(f"module.json does not read: {e}")
         if not isinstance(m, dict):
@@ -159,7 +180,9 @@ def load_manifest(d, builtin=False):
     m["requires"] = reqs
     pages = []
     for p in m["pages"] if isinstance(m["pages"], list) else [None]:
-        if not isinstance(p, dict) or not isinstance(p.get("id"), str) or not ID.match(p["id"]) or not isinstance(p.get("qml"), str):
+        well_formed = (isinstance(p, dict) and isinstance(p.get("id"), str) and ID.match(p["id"])
+                       and isinstance(p.get("qml"), str))
+        if not well_formed:
             problems.append("pages: entries are {id, label, about, icon, qml, order}")
             continue
         if p["id"] in RESERVED_PAGES:
@@ -206,12 +229,12 @@ def installed():
     for mid, (d, builtin) in module_dirs().items():
         try:
             m = load_manifest(d, builtin)
-        except Refused as e:
+        except Refused as e:  # listed anyway, so it can be seen and removed
             m = {"id": mid, "name": mid, "summary": f"(broken: {e})", "version": "0", "icon": "󰀦", "order": 999,
                  "requires": [], "pages": [], "engineGroups": [], "hooks": [], "broken": str(e)}
         m["dir"], m["builtin"] = d, builtin
         try:
-            m["record"] = json.load(open(os.path.join(d, RECORD), encoding="utf-8"))
+            m["record"] = read_json(os.path.join(d, RECORD))
         except (OSError, ValueError):
             m["record"] = None
         out[mid] = m
@@ -231,14 +254,14 @@ def ask_active(mods, ids):
                        env=env, capture_output=True, timeout=10)
         running = {}
         for mid in ids:
-            m = mods[mid]
+            d = mods[mid]["dir"]
             try:
-                running[mid] = subprocess.Popen([os.path.join(m["dir"], "module.sh"), "active"], stdout=subprocess.PIPE,
-                                                stderr=subprocess.DEVNULL, text=True,
-                                                env=dict(env, KINETIC_MODULE=mid, KINETIC_MODULE_DIR=m["dir"]))
+                running[mid] = subprocess.Popen([os.path.join(d, "module.sh"), "active"],
+                                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+                                                env=dict(env, KINETIC_MODULE=mid, KINETIC_MODULE_DIR=d))
             except OSError:
                 pass
-        deadline = time.monotonic() + 8
+        deadline = time.monotonic() + 8  # for all of them together
         for mid, p in running.items():
             try:
                 said = p.communicate(timeout=max(0.1, deadline - time.monotonic()))[0].strip()
@@ -246,8 +269,8 @@ def ask_active(mods, ids):
                 p.kill()
                 p.communicate()
                 continue
-            a = said.splitlines()[-1] if said else ""
-            out[mid] = True if a == "true" else False if a == "false" else None
+            answer = said.splitlines()[-1] if said else ""
+            out[mid] = {"true": True, "false": False}.get(answer)  # anything else: unknown (None)
     except subprocess.TimeoutExpired:
         pass
     finally:
@@ -256,12 +279,14 @@ def ask_active(mods, ids):
 
 
 def listing(with_active=True):
+    """Every module, in the app's order, as `kinetic modules --json` gives it (the app's sidebar and Modules page)."""
     mods = installed()
     ids = sorted(mods, key=lambda i: (mods[i]["order"], i))
     active = ask_active(mods, ids) if with_active else {}
     rows = []
     for mid in ids:
         m = mods[mid]
+        record = m["record"] or {}
         reqs = []
         for r in m["requires"]:
             have = mods.get(r["id"])
@@ -275,9 +300,9 @@ def listing(with_active=True):
             pages.append(p)
         rows.append({
             "id": mid, "name": m["name"], "summary": m["summary"], "version": m["version"], "icon": m["icon"],
-            "author": m.get("author", "Kinetic" if m["builtin"] else ""), "order": m["order"], "builtin": m["builtin"],
-            "source": (m["record"] or {}).get("source"), "commit": (m["record"] or {}).get("commit"),
-            "requires": reqs, "requiredBy": [o for o in ids if any(r["id"] == mid and not r["optional"] for r in mods[o]["requires"])],
+            "author": m.get("author", "Kinetic" if m["builtin"] else ""), "order": m["order"],
+            "builtin": m["builtin"], "source": record.get("source"), "commit": record.get("commit"),
+            "requires": reqs, "requiredBy": [o for o in ids if needs(mods[o], mid)],
             "pages": pages, "engineGroups": m["engineGroups"], "active": active.get(mid), "broken": m.get("broken"),
         })
     return rows
@@ -286,6 +311,7 @@ def listing(with_active=True):
 # ---------- dependency order for switching ----------
 
 def plan_enable(target):
+    """The modules `target` needs that are off, in the order to switch them on (what they need first)."""
     mods = installed()
     if target not in mods:
         raise Refused(f"no module named '{target}'")
@@ -313,12 +339,13 @@ def plan_enable(target):
 
 
 def plan_disable(target):
+    """The modules that are on and need `target`, even through others: they stop with it."""
     mods = installed()
     out, seen = [], set()
 
     def visit(mid):
         for o, m in mods.items():
-            if o not in seen and any(r["id"] == mid and not r["optional"] for r in m["requires"]):
+            if o not in seen and needs(m, mid):
                 seen.add(o)
                 visit(o)
                 out.append(o)
@@ -332,6 +359,7 @@ def plan_disable(target):
 
 GITHUB = re.compile(r"^https://(github\.com|gitlab\.com|codeberg\.org)/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(\.git)?"
                     r"(/(tree|-/tree|src/branch)/([A-Za-z0-9_./-]+?))?/?$")
+ARCHIVE_SUFFIX = re.compile(r"\.(zip|tar|tar\.gz|tgz|tar\.xz|txz|tar\.bz2)$", re.I)
 
 
 def parse_source(src):
@@ -359,37 +387,50 @@ def parse_source(src):
     path = os.path.abspath(os.path.expanduser(src))
     if os.path.isdir(path):
         return "dir", path, None, ""
-    low = path.lower()
-    if os.path.isfile(path) and low.endswith(".zip"):
-        return "zip", path, None, ""
-    if os.path.isfile(path) and re.search(r"\.(tar|tar\.gz|tgz|tar\.xz|txz|tar\.bz2)$", low):
-        return "tar", path, None, ""
+    suffix = ARCHIVE_SUFFIX.search(path)
+    if os.path.isfile(path) and suffix:
+        return ("zip" if suffix.group(1).lower() == "zip" else "tar"), path, None, ""
     raise Refused(f"no folder or archive at {path}")
 
 
-def check_tree(root):
-    """No links (nothing may point outside), and a sane size."""
-    files = size = 0
-    for dirpath, dirnames, filenames in os.walk(root):
-        if ".git" in dirnames:
-            dirnames.remove(".git")
-        for n in dirnames + filenames:
-            p = os.path.join(dirpath, n)
-            if os.path.islink(p):
-                raise Refused(f"it may not contain links ({os.path.relpath(p, root)})")
-        files += len(filenames)
-        size += sum(os.path.getsize(os.path.join(dirpath, f)) for f in filenames)
-        if files > MAX_FILES or size > MAX_BYTES:
-            raise Refused("too big (over 4000 files or 64 MB)")
+def fetch(src, into, find=None):
+    """Fetches a source into `into`, running nothing from it -> (root, record).
+    find(base, sub) picks the root in what was fetched (a module's, by default)."""
+    kind, loc, ref, sub = parse_source(src)
+    os.makedirs(into)
+    base = os.path.join(into, "src")
+    record = {"source": src, "fetched": int(time.time())}
+    if kind == "git":
+        record.update(clone(loc, ref, base))
+    elif kind == "dir":
+        check_tree(loc)  # before copying: a folder too big is refused uncopied
+        shutil.copytree(loc, base, symlinks=True, ignore=shutil.ignore_patterns(".git"))
+    else:
+        unpack_archive(kind, loc, base)
+    check_tree(base)
+    root = (find or find_root)(base, sub)
+    shutil.rmtree(os.path.join(root, ".git"), ignore_errors=True)
+    return root, record
 
 
-def check_archive(sizes):
-    """The size limits, checked before anything is unpacked (an archive can expand a thousandfold)."""
-    if len(sizes) > MAX_FILES or sum(sizes) > MAX_BYTES:
-        raise Refused("too big (over 4000 files or 64 MB)")
+def clone(url, ref, dest):
+    """A shallow clone with no hooks, no submodules and no password prompt -> {commit, ref}."""
+    if not shutil.which("git"):
+        raise Refused("needs git (omarchy pkg add git)")
+    cmd = ["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--no-recurse-submodules"]
+    if ref:
+        cmd += ["--branch", ref]
+    r = subprocess.run(cmd + ["--", url, dest], capture_output=True, text=True, timeout=180,
+                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    if r.returncode:
+        why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "git failed"
+        raise Refused(f"could not fetch {url}: {why}")
+    head = subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"], capture_output=True, text=True)
+    return {"commit": head.stdout.strip(), "ref": ref}
 
 
 def find_root(d, sub):
+    """The module's folder in what was fetched: the link's subfolder, the top, or an archive's one folder."""
     root = os.path.normpath(os.path.join(d, sub)) if sub else d
     if os.path.commonpath([root, d]) != d:  # not startswith: /x/src2 starts with /x/src
         raise Refused("that subfolder leaves the repository")
@@ -401,93 +442,182 @@ def find_root(d, sub):
     raise Refused("no module.sh there: a module is a folder with module.sh and module.json")
 
 
-def fetch(src, into, find=None):
-    """Fetches a source into `into` (runs nothing from it); -> (root, record).
-    find(base, sub) picks the root in what was fetched (a module's, by default)."""
-    kind, loc, ref, sub = parse_source(src)
-    os.makedirs(into)
-    record = {"source": src, "fetched": int(time.time())}
-    if kind == "git":
-        if not shutil.which("git"):
-            raise Refused("needs git (omarchy pkg add git)")
-        cmd = ["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--no-recurse-submodules"]
-        if ref:
-            cmd += ["--branch", ref]
-        r = subprocess.run(cmd + ["--", loc, os.path.join(into, "src")], capture_output=True, text=True, timeout=180,
-                           env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
-        if r.returncode:
-            raise Refused(f"could not fetch {loc}: {r.stderr.strip().splitlines()[-1] if r.stderr.strip() else 'git failed'}")
-        c = subprocess.run(["git", "-C", os.path.join(into, "src"), "rev-parse", "HEAD"], capture_output=True, text=True)
-        record["commit"] = c.stdout.strip()
-        record["ref"] = ref
-        base = os.path.join(into, "src")
-    elif kind == "dir":
-        base = os.path.join(into, "src")
-        shutil.copytree(loc, base, symlinks=True, ignore=shutil.ignore_patterns(".git"))
-    elif kind == "zip":
-        base = os.path.join(into, "src")
-        with zipfile.ZipFile(loc) as z:
-            for info in z.infolist():
-                name = info.filename
-                if name.startswith("/") or ".." in name.split("/") or (info.external_attr >> 16) & 0o170000 == 0o120000:
-                    raise Refused(f"the archive has an unsafe entry: {name}")
-            check_archive([i.file_size for i in z.infolist() if not i.is_dir()])
-            z.extractall(base)
-    else:
-        base = os.path.join(into, "src")
-        with tarfile.open(loc) as t:
-            check_archive([m.size for m in t.getmembers() if m.isfile()])
-            t.extractall(base, filter="data")  # refuses paths outside, absolute paths and outside links
-    check_tree(base)
-    root = (find or find_root)(base, sub)
-    shutil.rmtree(os.path.join(root, ".git"), ignore_errors=True)
-    return root, record
+# ---------- limits: nothing is copied or unpacked before they are checked ----------
+#
+# An archive can expand a thousandfold, and its index alone can be made huge, so archives are held to the
+# limits while their index is read, entry by entry, and unpacked only once the whole index is within them.
+
+MAX_FILES = 4000
+MAX_ENTRIES = 5000  # files and folders together
+MAX_BYTES = 64 * 1024 * 1024  # the files' contents
+# The archive file itself, and what a tar may unpack to on the way: the contents, plus 3 KiB an entry
+# (its header, the padding to 512 bytes, a long name's extra header), plus a little.
+MAX_ARCHIVE = MAX_BYTES + MAX_ENTRIES * 3072 + (1 << 20)
+TOO_BIG = f"too big (over {MAX_FILES} files, {MAX_ENTRIES} files and folders, or 64 MB)"
+
+ZIP_DIRECTORY_ENTRY = b"PK\x01\x02"  # begins each entry of a zip's central directory (its index)
+GZIP_MAGIC, BZIP2_MAGIC, XZ_MAGIC = b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00"
+ARCHIVE_ERRORS = (OSError, EOFError, ValueError, zipfile.BadZipFile, tarfile.TarError, lzma.LZMAError)
+
+
+class Limits:
+    """Counts entries against the limits and refuses at the first one over them."""
+
+    def __init__(self):
+        self.files = self.entries = self.size = 0
+
+    def count(self, size=0, is_file=False):
+        self.entries += 1
+        self.files += is_file
+        self.size += max(size, 0)
+        if self.files > MAX_FILES or self.entries > MAX_ENTRIES or self.size > MAX_BYTES:
+            raise Refused(TOO_BIG)
+
+
+def check_tree(root):
+    """A folder within the limits (.git aside), with no links in it: nothing may point outside."""
+    limits = Limits()
+    for dirpath, dirnames, filenames in os.walk(root):
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        for name in dirnames + filenames:
+            path = os.path.join(dirpath, name)
+            if os.path.islink(path):
+                raise Refused(f"it may not contain links ({os.path.relpath(path, root)})")
+        for _ in dirnames:
+            limits.count()
+        for name in filenames:
+            limits.count(os.path.getsize(os.path.join(dirpath, name)), is_file=True)
+
+
+def unpack_archive(kind, path, dest):
+    """Checks a zip or tar archive against the limits, then unpacks it into dest."""
+    try:
+        if os.path.getsize(path) > MAX_ARCHIVE:
+            raise Refused(TOO_BIG)
+        if kind == "zip":
+            unpack_zip(path, dest)
+        else:
+            unpack_tar(path, dest)
+    except ARCHIVE_ERRORS as e:
+        raise Refused(f"could not read that archive: {e}")
+
+
+def unpack_zip(path, dest):
+    # zipfile reads a zip's whole index as it opens it, however many entries that holds. Each entry it can
+    # read begins with the entry signature, so there are at most as many as the file holds signatures.
+    if count_occurrences(path, ZIP_DIRECTORY_ENTRY) > MAX_ENTRIES:
+        raise Refused(TOO_BIG)
+    limits = Limits()
+    with zipfile.ZipFile(path) as z:
+        for info in z.infolist():
+            name = info.filename
+            is_link = stat.S_ISLNK(info.external_attr >> 16)  # the Unix mode, kept in the high bits
+            if name.startswith("/") or ".." in name.split("/") or is_link:
+                raise Refused(f"the archive has an unsafe entry: {name}")
+            limits.count(info.file_size, is_file=not info.is_dir())
+        z.extractall(dest)  # zipfile writes no more of an entry than its file_size
+
+
+def unpack_tar(path, dest):
+    # Read twice as a stream: first the entries alone, counted, then unpacked.
+    limits = Limits()
+    with open(path, "rb") as f, open_tar_stream(f) as tar:
+        for entry in tar:
+            limits.count(entry.size if entry.isfile() else 0, is_file=entry.isfile())
+    with open(path, "rb") as f, open_tar_stream(f) as tar:
+        tar.extractall(dest, filter="data")  # refuses paths outside, absolute paths and links leading out
+
+
+def open_tar_stream(f):
+    """A tar archive (plain, gzip, bzip2 or xz) as a stream of entries, never unpacked past MAX_ARCHIVE bytes:
+    tarfile reads a long name or pax header whole, whatever size it claims."""
+    magic = f.read(len(XZ_MAGIC))
+    f.seek(0)
+    if magic.startswith(GZIP_MAGIC):
+        f = gzip.GzipFile(fileobj=f)
+    elif magic.startswith(BZIP2_MAGIC):
+        f = bz2.BZ2File(f)
+    elif magic.startswith(XZ_MAGIC):
+        f = lzma.LZMAFile(f)
+    return tarfile.open(fileobj=BoundedReader(f, MAX_ARCHIVE), mode="r|")
+
+
+class BoundedReader:
+    """Reads a stream, refusing once more than `limit` bytes have come out of it."""
+
+    def __init__(self, f, limit):
+        self.f, self.left = f, limit
+
+    def read(self, n=-1):
+        want = self.left + 1 if n is None or n < 0 else min(n, self.left + 1)  # one over shows it is over
+        data = self.f.read(want)
+        self.left -= len(data)
+        if self.left < 0:
+            raise Refused(TOO_BIG)
+        return data
+
+
+def count_occurrences(path, pattern):
+    """How many times `pattern` (which can't overlap itself) is in a file, read a megabyte at a time."""
+    n, carry = 0, b""
+    with open(path, "rb") as f:
+        while chunk := f.read(1 << 20):
+            data = carry + chunk
+            n += data.count(pattern)
+            carry = data[-(len(pattern) - 1):]  # too short to hold a whole one: none is counted twice
+    return n
 
 
 def contents(root, m):
-    sh = open(os.path.join(root, "module.sh"), encoding="utf-8", errors="replace").read()
-    files = sum(len(f) for _, _, f in os.walk(root))
-    return {"files": files, "pages": [p["label"] for p in m["pages"]], "hooks": m["hooks"],
-            "commands": sorted(set(re.findall(r"^\s+([a-z][a-z-]*)\)", sh, re.M)) - {"help"})[:20]}
+    """What a module brings, for the question before installing: files, app pages, hooks, commands."""
+    with open(os.path.join(root, "module.sh"), encoding="utf-8", errors="replace") as f:
+        sh = f.read()
+    commands = set(re.findall(r"^\s+([a-z][a-z-]*)\)", sh, re.M)) - {"help"}  # its case labels
+    return {"files": sum(len(f) for _, _, f in os.walk(root)), "pages": [p["label"] for p in m["pages"]],
+            "hooks": m["hooks"], "commands": sorted(commands)[:20]}
 
 
 # ---------- inspect: everything a yes would install ----------
 
 def inspect(src):
+    """Fetches a module and every dependency it would bring into a staging folder, checks them all, and
+    writes there the plan that a yes carries out (plan.json). Runs nothing from them."""
     os.makedirs(STAGING, exist_ok=True)
     stage = tempfile.mkdtemp(prefix="stage-", dir=STAGING)
     have = installed()
-    plan, optional = [], []
-    try:
-        def visit(source, reason, depth, chain):
-            if depth > MAX_DEPTH:
-                raise Refused("dependencies nest too deep")
-            root, record = fetch(source, os.path.join(stage, f"{len(plan)}-{depth}"))
-            m = load_manifest(root)
-            mid = m["id"]
-            if mid in chain:
-                raise Refused("modules need each other in a circle: " + " -> ".join(chain + [mid]))
-            if mid in have and have[mid]["builtin"]:
-                raise Refused(f"'{mid}' is one of Kinetic's own modules: a module you add needs another id")
-            if any(p["id"] == mid for p in plan):
-                return
-            for r in m["requires"]:
-                there = have.get(r["id"]) or next((p["manifest"] for p in plan if p["id"] == r["id"]), None)
-                if there:
-                    if not satisfies(there["version"], r.get("version")):
-                        raise Refused(f"{mid} needs {r['id']} {r['version']}, and {there['version']} is here")
-                    continue
-                if r["optional"]:
-                    optional.append({"id": r["id"], "for": mid, "why": r["why"], "source": r.get("source")})
-                    continue
-                if not r.get("source"):
-                    raise Refused(f"{mid} needs {r['id']}, which is not installed and has no link to fetch it from")
-                visit(r["source"], f"needed by {m['name']}" + (f": {r['why']}" if r["why"] else ""), depth + 1, chain + [mid])
-            plan.append({"id": mid, "name": m["name"], "version": m["version"], "summary": m["summary"],
-                         "author": m.get("author", ""), "icon": m["icon"], "source": record["source"],
-                         "commit": record.get("commit"), "reason": reason, "replaces": have[mid]["version"] if mid in have else None,
-                         "contains": contents(root, m), "path": root, "record": record, "manifest": m})
+    plan, optional = [], []  # plan: dependencies before what needs them
 
+    def planned(mid):
+        return next((p["manifest"] for p in plan if p["id"] == mid), None)
+
+    def visit(source, reason, depth, chain):
+        if depth > MAX_DEPTH:
+            raise Refused("dependencies nest too deep")
+        root, record = fetch(source, os.path.join(stage, f"{len(plan)}-{depth}"))
+        m = load_manifest(root)
+        mid = m["id"]
+        if mid in chain:
+            raise Refused("modules need each other in a circle: " + " -> ".join(chain + [mid]))
+        if mid in have and have[mid]["builtin"]:
+            raise Refused(f"'{mid}' is one of Kinetic's own modules: a module you add needs another id")
+        if planned(mid):
+            return
+        for r in m["requires"]:
+            there = have.get(r["id"]) or planned(r["id"])
+            if there:
+                if not satisfies(there["version"], r.get("version")):
+                    raise Refused(f"{mid} needs {r['id']} {r['version']}, and {there['version']} is here")
+            elif r["optional"]:
+                optional.append({"id": r["id"], "for": mid, "why": r["why"], "source": r.get("source")})
+            elif not r.get("source"):
+                raise Refused(f"{mid} needs {r['id']}, which is not installed and has no link to fetch it from")
+            else:
+                why = f"needed by {m['name']}" + (f": {r['why']}" if r["why"] else "")
+                visit(r["source"], why, depth + 1, chain + [mid])
+        plan.append(plan_entry(m, root, record, reason, have.get(mid)))
+
+    try:
         visit(src, "requested", 0, [])
     except Refused:
         shutil.rmtree(stage, ignore_errors=True)
@@ -499,19 +629,31 @@ def inspect(src):
               "optional": optional,
               "warning": "Installing runs these modules' code on your computer, with your permissions. "
                          "Only install modules from people you trust."}
-    json.dump(result, open(os.path.join(stage, "plan.json"), "w"), indent=2)
+    write_json(os.path.join(stage, "plan.json"), result)
     return result
 
 
+def plan_entry(m, root, record, reason, current):
+    """One module in an install plan; `current` is the installed module it replaces, if any."""
+    return {"id": m["id"], "name": m["name"], "version": m["version"], "summary": m["summary"],
+            "author": m.get("author", ""), "icon": m["icon"], "source": record["source"],
+            "commit": record.get("commit"), "reason": reason, "replaces": current["version"] if current else None,
+            "contains": contents(root, m), "path": root, "record": record, "manifest": m}
+
+
 def describe_plan(plan):
+    """An install plan as the lines shown before asking."""
     lines = []
     for p in plan["modules"]:
         what = ("update " + p["replaces"] + " -> " if p["replaces"] else "") + p["version"]
         lines.append(f"  {p['name']} ({p['id']} {what}) {p['reason']}")
         lines.append(f"      from {p['source']}" + (f" @ {p['commit'][:10]}" if p.get("commit") else ""))
         c = p["contains"]
-        bits = [f"{c['files']} files"] + ([f"app pages: {', '.join(c['pages'])}"] if c["pages"] else []) \
-            + ([f"runs on {'/'.join(c['hooks'])}"] if c["hooks"] else [])
+        bits = [f"{c['files']} files"]
+        if c["pages"]:
+            bits.append(f"app pages: {', '.join(c['pages'])}")
+        if c["hooks"]:
+            bits.append(f"runs on {'/'.join(c['hooks'])}")
         lines.append("      " + ", ".join(bits))
     for o in plan["optional"]:
         lines.append(f"  optional, not installed: {o['id']} (for {o['for']}{': ' + o['why'] if o['why'] else ''})")
@@ -519,6 +661,7 @@ def describe_plan(plan):
 
 
 def confirm(question, yes):
+    """A yes: given (--yes), else asked on the terminal; no terminal is a no."""
     if yes:
         return True
     if not (sys.stdin.isatty() and sys.stderr.isatty()):
@@ -530,14 +673,17 @@ def confirm(question, yes):
 
 
 def run_hook(d, mid, hook):
+    """Runs a module's install or uninstall step -> whether it succeeded."""
     env = dict(os.environ, KINETIC_HOME=KINETIC_HOME, KINETIC_MODULE=mid, KINETIC_MODULE_DIR=d)
     r = subprocess.run([os.path.join(d, "module.sh"), hook], env=env, timeout=600)
     return r.returncode == 0
 
 
 def install_staged(stage, yes, quiet=False):
+    """Installs what `inspect` staged, after a yes, dependencies first -> the ids installed. A module whose
+    install step fails is taken out again (the version it replaced put back)."""
     try:
-        plan = json.load(open(os.path.join(stage, "plan.json"), encoding="utf-8"))
+        plan = read_json(os.path.join(stage, "plan.json"))
     except (OSError, ValueError):
         raise Refused("nothing staged there (inspect it first)")
     if os.path.realpath(stage).rsplit("/", 1)[0] != os.path.realpath(STAGING):
@@ -560,7 +706,7 @@ def install_staged(stage, yes, quiet=False):
         os.chmod(sh, os.stat(sh).st_mode | 0o755)
         rec = dict(p["record"], installed=int(time.time()), version=p["version"],
                    requiredBy=None if p["reason"] == "requested" else p["reason"])
-        json.dump(rec, open(os.path.join(dest, RECORD), "w"), indent=2)
+        write_json(os.path.join(dest, RECORD), rec)
         # the app's own files, for the module's pages: import "../kinetic-ui/components"
         if p["contains"]["pages"]:
             try:
@@ -580,13 +726,14 @@ def install_staged(stage, yes, quiet=False):
 
 
 def remove(mid, yes, force):
+    """Removes a module you added -> the dependencies it brought that nothing needs any more."""
     mods = installed()
     if mid not in mods:
         raise Refused(f"no module named '{mid}'")
     m = mods[mid]
     if m["builtin"]:
         raise Refused(f"'{mid}' is part of Kinetic: switch it off instead (kinetic {mid} disable)")
-    users = [o for o, x in mods.items() if any(r["id"] == mid and not r["optional"] for r in x["requires"])]
+    users = [o for o, x in mods.items() if needs(x, mid)]
     if users and not force:
         raise Refused(f"{', '.join(users)} need{'s' if len(users) == 1 else ''} {mid}: remove "
                       f"{'it' if len(users) == 1 else 'them'} first, or add --force")
@@ -597,11 +744,14 @@ def remove(mid, yes, force):
     if "uninstall" in m["hooks"]:
         run_hook(m["dir"], mid, "uninstall")
     shutil.rmtree(m["dir"])
-    # dependencies it brought that nothing needs now
+    # dependencies it brought that nothing needs now (or uses: an optional requirement keeps one too)
     left = installed()
-    spare = [o for o, x in left.items() if not x["builtin"] and (x["record"] or {}).get("requiredBy")
-             and not any(any(r["id"] == o for r in y["requires"]) for y in left.values())]
-    return spare
+
+    def wanted(o):
+        return any(r["id"] == o for y in left.values() for r in y["requires"])
+
+    return [o for o, x in left.items()
+            if not x["builtin"] and (x["record"] or {}).get("requiredBy") and not wanted(o)]
 
 
 def switch_on(done, skip):
@@ -610,7 +760,8 @@ def switch_on(done, skip):
         return ""
     mid = done[-1]  # dependencies come first, the requested module last
     env = dict(os.environ, KINETIC_HOME=KINETIC_HOME, KINETIC_YES="1")
-    r = subprocess.run([os.path.join(KINETIC_HOME, "kinetic"), mid, "enable"], env=env, capture_output=True, text=True, timeout=120)
+    r = subprocess.run([os.path.join(KINETIC_HOME, "kinetic"), mid, "enable"],
+                       env=env, capture_output=True, text=True, timeout=120)
     if r.returncode:
         tail = (r.stderr.strip().splitlines() or ["it did not say why"])[-1]
         return f"; switching {mid} on did not work: {tail}"
@@ -640,18 +791,16 @@ def main(argv):
             plan = inspect(args[1])
             print(json.dumps(plan) if as_json else describe_plan(plan) + f"\n\nstaged in {plan['staging']}")
             return 0
-        if cmd == "install" and len(args) == 3 and args[1] == "--staged":
-            done = install_staged(args[2], yes)
-            print("installed: " + ", ".join(done) + switch_on(done, "--no-enable" in flags))
-            return 0
-        if cmd == "install" and len(args) == 2:
-            plan = inspect(args[1])
-            done = install_staged(plan["staging"], yes)
+        staged = len(args) == 3 and args[1] == "--staged"
+        if cmd == "install" and (staged or len(args) == 2):
+            stage = args[2] if staged else inspect(args[1])["staging"]
+            done = install_staged(stage, yes)
             print("installed: " + ", ".join(done) + switch_on(done, "--no-enable" in flags))
             return 0
         if cmd == "remove" and len(args) == 2:
             spare = remove(args[1], yes, "--force" in flags)
-            print(f"removed {args[1]}" + (f"; added only for it, now unused: {', '.join(spare)} (kinetic module remove <id>)" if spare else ""))
+            unused = f"; added only for it, now unused: {', '.join(spare)} (kinetic module remove <id>)"
+            print(f"removed {args[1]}" + (unused if spare else ""))
             return 0
         if cmd == "update" and len(args) == 2:
             mods = installed()
@@ -671,7 +820,8 @@ def main(argv):
                 print("\n".join(users))
             return 0
         if cmd == "validate" and len(args) == 2:
-            m = load_manifest(os.path.abspath(args[1]), os.path.abspath(args[1]).startswith(BUILTIN + "/"))
+            d = os.path.abspath(args[1])
+            m = load_manifest(d, builtin=d.startswith(BUILTIN + "/"))
             need = [r["id"] for r in m["requires"] if not r["optional"]]
             uses = [r["id"] for r in m["requires"] if r["optional"]]
             print(f"{m['id']}: ok ({m['name']} {m['version']}, needs {', '.join(need) or 'nothing'}"
@@ -680,8 +830,11 @@ def main(argv):
     except Refused as e:
         print(f"kinetic module: {e}", file=sys.stderr)
         return 1
-    print(__doc__.split("\n\n")[1] if cmd != "help" else __doc__, file=sys.stderr if cmd != "help" else sys.stdout)
-    return 0 if cmd == "help" else 2
+    if cmd == "help":
+        print(__doc__)
+        return 0
+    print(__doc__.split("\n\n")[1], file=sys.stderr)  # the usage
+    return 2
 
 
 if __name__ == "__main__":

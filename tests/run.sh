@@ -26,6 +26,7 @@ rm -f "$out"
 python3 tests/trip_test.py
 python3 tests/pass_through_test.py
 tests/modules_test.sh
+python3 tests/archive_test.py
 tests/wallpapers_test.sh
 tests/update_test.sh
 tests/weather_test.sh
