@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "deseret-engineer.kinetic",
   "name": "Kinetic",
-  "version": "0.2.1-dev",
+  "version": "0.2.2-dev",
   "author": "deseret-engineer",
   "license": "MIT",
   "description": "Live wallpapers, rendered glass, a floating pill bar and motion with parallax, as modules you can switch off, swap out or build on. Builds a wallpaper engine and a Hyprland plugin on first run, after asking.",

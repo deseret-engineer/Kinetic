@@ -17,7 +17,7 @@
 # (~/.config/omarchy/plugins/deseret-engineer.kinetic), or a working copy.
 
 : "${KINETIC_HOME:=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-KINETIC_VERSION=0.2.1-dev
+KINETIC_VERSION=0.2.2-dev
 # The Omarchy plugin Kinetic is (manifest.json): the shell loads its panel and app from
 # ~/.config/omarchy/plugins/<this id>. kinetic.bar, the pill bar, is a plugin of its own,
 # built from Omarchy's bar by `kinetic bar build`.

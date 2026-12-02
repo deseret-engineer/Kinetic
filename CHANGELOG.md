@@ -7,6 +7,8 @@ anything may change between releases.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-02
+
 ### Security
 
 - Adding a module or a wallpaper from an archive keeps to its limits while the
@@ -577,7 +579,8 @@ The first release. Changed and Fixed are against `0.1.0-dev`.
 - The wlr-layer-shell protocol file had lost its authors' notice; it is
   restored, and the glass plugin's corner code carries Hyprland's.
 
-[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.2
 [0.2.1]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.1
 [0.2.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.0
 [0.1.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.1.0
