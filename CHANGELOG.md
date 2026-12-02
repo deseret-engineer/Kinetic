@@ -5,7 +5,7 @@ Notable changes to Kinetic, in the
 [Semantic Versioning](https://semver.org); while the major version is 0,
 anything may change between releases.
 
-## [Unreleased]
+## [0.2.0] - 2026-12-01
 
 ### Added
 
