@@ -107,6 +107,27 @@ Either way, an earlier Kinetic (0.1, installed with its `install.sh`) is
 moved over, and its bar widget keeps its place. If the bar doesn't change,
 run `omarchy restart shell`.
 
+### Dependencies
+
+Everything below comes with Omarchy; setup checks for it, names any package
+you've removed (`omarchy pkg add ...`) and installs nothing itself.
+
+- **To build**: `make`, `gcc`, `pkgconf`, `jq`, `python`, `git`; the
+  wallpaper engine links `wayland` (and `wayland-protocols`), `libglvnd`
+  (EGL, OpenGL ES 3), `libpng`, `libjpeg-turbo` and `libwebp`, and
+  `pipewire` when present (to react to sound); the Hyprland plugin builds
+  against the `hyprland` package's headers (with `pixman`, `libdrm`,
+  `pango`/`cairo`, `libinput`, `systemd-libs`, `libxkbcommon`).
+- **To run**: Omarchy's shell (Quickshell) hosts the widget and the app,
+  Hyprland the plugin, systemd's user manager the engine's service;
+  `notify-send` for notices, `curl` for live weather.
+- **On the network**, only when you ask for it (see below): Open-Meteo and
+  geo.omarchy.org for live weather and the sun's place, and the plugin's own
+  repository for updates.
+
+Nothing else is downloaded or bundled; the notices for code Kinetic includes
+or follows are in [THIRD-PARTY.md](THIRD-PARTY.md).
+
 ## What setup does
 
 The shell runs the widget and the app straight from the plugin's folder,
@@ -134,6 +155,16 @@ folder:
   entry, rows under **Omarchy menu → Appearance**, and two Omarchy hooks. One
   rebuilds the bar and the Hyprland plugin after Omarchy updates. The other
   keeps the terminals' see-through backgrounds after a theme change.
+- **Your configuration**: setup changes only Kinetic's own rows in
+  `~/.config/omarchy/extensions/omarchy-menu.jsonc` (between `// kinetic:begin`
+  and `// kinetic:end`; the file as it was before is kept beside it as
+  `.kinetic-original`, and as it was before the latest change as
+  `.kinetic-backup`) and adds its hooks in `~/.config/omarchy/hooks`. Nothing
+  else of yours changes until you turn a feature on in the app: the pill bar
+  switches Omarchy's bar to `kinetic.bar` in `shell.json`, window glass's
+  **Clear terminal backgrounds** writes a marked block into the current theme's
+  terminal files, and motion writes Hyprland toggles. Turning a feature off,
+  or removing Kinetic, takes each of these out again.
 - **No network** unless you ask for it. Setup downloads nothing. The app
   checks for Kinetic updates once a day while it's open (Settings, the gear:
   you can turn that off). A wallpaper whose clouds or rain you set to **live**

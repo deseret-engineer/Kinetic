@@ -214,7 +214,7 @@
   "setup.intro": "Part of Kinetic runs outside the shell. Setting it up, once:",
   "setup.build": "builds its wallpaper engine and its Hyprland plugin (window glass and the selection light) from source, with the compilers Omarchy ships: a minute or two",
   "setup.service": "starts the wallpaper engine as a user service that runs with your session",
-  "setup.places": "adds the kinetic command, a launcher entry, rows under Omarchy menu → Appearance, and hooks that follow Omarchy's updates and theme changes",
+  "setup.places": "adds the kinetic command, a launcher entry, its own rows under Omarchy menu → Appearance (the menu file is backed up beside it first), and hooks that follow Omarchy's updates and theme changes. Nothing else of yours changes until you turn a feature on, and removing Kinetic takes all of it out again",
   "setup.previous": "moves Kinetic %1, installed before, over to this plugin",
   "setup.after": "Nothing needs root. After an update of the plugin this runs again by itself, and removing the plugin removes all of it.",
   "setup.button": "Set up Kinetic",
