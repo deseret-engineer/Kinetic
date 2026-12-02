@@ -5,6 +5,58 @@ Notable changes to Kinetic, in the
 [Semantic Versioning](https://semver.org); while the major version is 0,
 anything may change between releases.
 
+## [0.2.1] - 2026-12-01
+
+### Added
+
+- `wall`, Omarchy: the real sky. The sun and the moon are where they really are
+  where you are (from the place the engine already knows for the sun), at their
+  real relative size (both half a degree across) times a new Sun and moon size
+  setting (5 by default, where the moon's seas and craters show; it was Moon
+  size). The view turns with them (Looking toward: the sun and moon, by
+  default): to the sunrise, across the day, to the sunset, then to the moon
+  from its rise to its set, each a little right of the mark, turning toward
+  each a little before it rises and never faster than 6 degrees a second; or it
+  looks east, south, west or north. The moon is a ball lit by the sun from where the sun is, so its phase
+  and the side it is lit from are real, with NASA's map of the moon on it,
+  earthshine on its dark side, dim and orange as it rises, and its reflection
+  on the water.
+- `wall`, Omarchy: the real stars: the Yale Bright Star Catalog's 9,096,
+  each where it is tonight, as bright as its magnitude and in its own color, a
+  little unsteady low in the sky and mirrored by calm water; the Milky Way lies
+  along the real galactic plane. A bright moon washes out the faint ones first.
+- Wallpapers get `uPlace` (latitude, longitude, the day, the UTC offset), so a
+  shader can work the sky out itself. `KINETIC_PLACE=lat,lon[,offset]` and
+  `KINETIC_DATE=YYYY-MM-DD[THH:MM]` fix the place and the moment for offscreen
+  renders and tests.
+- `wall`: `kinetic-wall thumbnail ... --glass-scale <k>` gives the glass of
+  `--glass` in the logical pixels of a screen at scale k, as the bar sends it
+  there (the plugin's preview draws the bar's strongest glass with it).
+
+### Changed
+
+- `wall`: Omarchy is the default wallpaper (it was Aurora): a new setup
+  shows it. A wallpaper you picked, or the one your `wall.toml` names, stays.
+- `wall`, Omarchy: a set hour is an hour of today laid over an even day (6 is
+  today's sunrise, 18 its sunset), with the sun, the moon and the stars where
+  they are then. Golden hour is a sunrise ahead now (hour 6.5), as is the
+  default set hour. The sun's and the moon's paths on the sea reach from under
+  them toward the horizon as far as the waves allow, for a light at any height.
+
+- `wall`, Omarchy: the mark glows. Neon is emissive now (all of it lit, brightest
+  along its edges, with a bloom around it, easing off at high Glow so it never
+  blurs) and the default material (it was glass); the mark faces you by default (it was turned a little) and still
+  rocks on the air; and the sea is calmer by default (waves 0.3, wind 0.25), a
+  clean mirror of the mark.
+- The plugin directory's picture (`preview.png`) is the Omarchy wallpaper at
+  night under Kinetic's glass pill (the moon in Gemini, Orion rising);
+  `docs/media.py preview` renders it.
+
+### Fixed
+
+- `wall`, Omarchy: the sun's disc no longer comes out cyan where it is
+  brightest (the tone curve overflowed in half floats).
+
 ## [0.2.0] - 2026-12-01
 
 ### Added
@@ -512,5 +564,7 @@ The first release. Changed and Fixed are against `0.1.0-dev`.
 - The wlr-layer-shell protocol file had lost its authors' notice; it is
   restored, and the glass plugin's corner code carries Hyprland's.
 
-[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.1...HEAD
+[0.2.1]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.1
+[0.2.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.0
 [0.1.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.1.0

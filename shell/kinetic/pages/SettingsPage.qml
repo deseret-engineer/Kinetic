@@ -172,7 +172,7 @@ Column {
     about: page.ctx.tr("settings.attributionsAbout").replace("%1", page.ctx.home + "/THIRD-PARTY.md")
     resettable: false
     Repeater {
-      model: ["layerShell", "hyprland", "lowbias", "artOfCode", "filmic", "noaa", "openMeteo", "omarchy", "builtWith"]
+      model: ["layerShell", "hyprland", "lowbias", "artOfCode", "filmic", "noaa", "schlyter", "moonMap", "brightStars", "openMeteo", "omarchy", "builtWith"]
       delegate: Column {
         required property var modelData
         width: parent.width

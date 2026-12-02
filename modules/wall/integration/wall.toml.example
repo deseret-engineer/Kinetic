@@ -4,7 +4,7 @@
 # (`kinetic panel engine`) or with `kinetic wall config <key> <value>`. Live changes
 # are remembered and win over this file until reset (`kinetic wall config <key> default`).
 
-wallpaper = "aurora"      # used until you pick one with `kinetic wall set`
+wallpaper = "omarchy"     # used until you pick one with `kinetic wall set`
 
 # Performance
 fps = 60                  # cap for every wallpaper; each one also declares its own

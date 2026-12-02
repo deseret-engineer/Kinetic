@@ -1,5 +1,6 @@
 #include "lw.h"
 #include <errno.h>
+#include <math.h>
 #include <fcntl.h>
 #include <poll.h>
 #include <spawn.h>
@@ -18,6 +19,59 @@ double lw_now(void) {
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+
+/* A fixed place, for renders and tests that must not depend on where the machine is:
+ * KINETIC_PLACE=lat,lon[,UTC offset in hours] (the offset: the longitude's, by default) */
+bool lw_fixed_place(double *lat, double *lon, long *utc_offset) {
+  static int have = -1;
+  static double la, lo;
+  static long off;
+  if (have < 0) {
+    const char *s = getenv("KINETIC_PLACE");
+    double o = 1e9;
+    have = s && sscanf(s, "%lf,%lf,%lf", &la, &lo, &o) >= 2 && fabs(la) <= 90 && fabs(lo) <= 180;
+    off = (long)lround((o < 1e8 ? o : round(lo / 15)) * 3600);
+  }
+  if (have && lat) *lat = la, *lon = lo;
+  if (have && utc_offset) *utc_offset = off;
+  return have;
+}
+
+/* The local date and time the engine goes by (iDate, uDayTime, uSun, uPlace): now, at
+ * KINETIC_PLACE's UTC offset if that is set (its own, or its longitude's), on KINETIC_DATE's day if set
+ * (YYYY-MM-DD[THH:MM]: renders and tests that must not depend on today; with a time, the
+ * clock stands still at it). tm as localtime_r fills it (tm_gmtoff the offset); secs: the
+ * seconds of the day, fractions included. */
+void lw_local_time(struct tm *tm, double *secs) {
+  static int fixed = -1, fy, fmo, fd, fh, fmi; /* fixed: 0 no, 1 the day, 2 the day and the time */
+  if (fixed < 0) {
+    const char *d = getenv("KINETIC_DATE");
+    fixed = d && sscanf(d, "%d-%d-%d", &fy, &fmo, &fd) == 3 ? 1 : 0;
+    if (fixed && strchr(d, 'T') && sscanf(strchr(d, 'T') + 1, "%d:%d", &fh, &fmi) == 2) fixed = 2;
+  }
+  struct timespec ts;
+  clock_gettime(CLOCK_REALTIME, &ts);
+  long off;
+  if (lw_fixed_place(NULL, NULL, &off)) {
+    time_t t = ts.tv_sec + off;
+    gmtime_r(&t, tm);
+    tm->tm_gmtoff = off;
+  } else {
+    localtime_r(&ts.tv_sec, tm);
+  }
+  double s = tm->tm_hour * 3600.0 + tm->tm_min * 60.0 + tm->tm_sec + ts.tv_nsec * 1e-9;
+  if (fixed) {
+    struct tm d = {0};
+    d.tm_year = fy - 1900, d.tm_mon = fmo - 1, d.tm_mday = fd, d.tm_hour = fixed == 2 ? fh : tm->tm_hour;
+    d.tm_min = fixed == 2 ? fmi : tm->tm_min, d.tm_sec = fixed == 2 ? 0 : tm->tm_sec;
+    long gmtoff = tm->tm_gmtoff;
+    time_t t = timegm(&d); /* (normalizes it, and fills the day of the year) */
+    gmtime_r(&t, tm);
+    tm->tm_gmtoff = gmtoff;
+    if (fixed == 2) s = fh * 3600.0 + fmi * 60.0;
+  }
+  if (secs) *secs = s;
 }
 
 void lw_log(const char *fmt, ...) {

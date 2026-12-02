@@ -57,7 +57,7 @@ struct pass {
   char name[32];
   GLuint prog;
   GLint u_res, u_time, u_dt, u_frame, u_mouse, u_date, u_chanres, u_pass, u_src, u_srcsize, u_count;
-  GLint u_bg, u_fg, u_accent, u_pal, u_dark, u_ws, u_focus, u_batt, u_audio, u_day, u_ptr, u_weather, u_weather2, u_sun, u_theme_age;
+  GLint u_bg, u_fg, u_accent, u_pal, u_dark, u_ws, u_focus, u_batt, u_audio, u_day, u_ptr, u_weather, u_weather2, u_sun, u_place, u_theme_age;
   GLint u_sound, u_reverse, u_epoch, u_parallax, u_shift, u_screen;
   GLint u_param[LW_MAX_PARAMS];
   struct channel ch[LW_MAX_CHANNELS];
@@ -226,7 +226,8 @@ static const char *preamble =
     "uniform float uDayTime;\n"  /* local hours, 0..24 */
     "uniform vec4 uWeather;\n"   /* live weather: cloud cover, rain, thunder (0..1), 1 while known */
     "uniform vec4 uWeather2;\n"  /* and: sunrise, sunset (local hours), wind (0..1), temperature (°C) */
-    "uniform vec4 uSun;\n"      /* the sun where you are today: sunrise, sunset (local hours), sin(height) at noon, at midnight */
+    "uniform vec4 uSun;\n"
+    "uniform vec4 uPlace;\n"  /* where and when: latitude, longitude (degrees, east +), days from 2000-01-01 to today's local date, the UTC offset (hours) */      /* the sun where you are today: sunrise, sunset (local hours), sin(height) at noon, at midnight */
     "uniform float uThemeAge;\n" /* seconds since the Omarchy theme last changed */
     "uniform vec4 uPointer;\n"   /* smoothed xy 0..1, presence, seconds since click */
     "uniform vec4 uSound;\n"     /* loudness, seconds since the last onset, its strength, onset count; 0/1e4 when off */
@@ -729,7 +730,7 @@ static void locate(struct lw_wallpaper *wp, struct pass *p) {
   L(u_mouse, "iMouse"); L(u_date, "iDate"); L(u_chanres, "iChannelResolution"); L(u_pass, "iPass"); L(u_count, "iCount");
   L(u_bg, "uBackground"); L(u_fg, "uForeground"); L(u_accent, "uAccent"); L(u_pal, "uPalette");
   L(u_dark, "uDark"); L(u_ws, "uWorkspace"); L(u_focus, "uFocus"); L(u_batt, "uBattery");
-  L(u_audio, "uAudio"); L(u_day, "uDayTime"); L(u_ptr, "uPointer"); L(u_weather, "uWeather"); L(u_weather2, "uWeather2"); L(u_sun, "uSun"); L(u_theme_age, "uThemeAge");
+  L(u_audio, "uAudio"); L(u_day, "uDayTime"); L(u_ptr, "uPointer"); L(u_weather, "uWeather"); L(u_weather2, "uWeather2"); L(u_sun, "uSun"); L(u_place, "uPlace"); L(u_theme_age, "uThemeAge");
   L(u_src, "lw_Source"); L(u_srcsize, "lw_SourceSize");
   L(u_sound, "uSound"); L(u_reverse, "uReverse"); L(u_epoch, "uEpoch");
   L(u_parallax, "uParallax"); L(u_shift, "lw_Shift"); L(u_screen, "iScreen");
@@ -1601,6 +1602,7 @@ static void set_uniforms(struct lw_wallpaper *wp, struct pass *p, int w, int h, 
   glUniform4fv(p->u_weather, 1, sys->weather);
   glUniform4fv(p->u_weather2, 1, sys->weather + 4);
   glUniform4fv(p->u_sun, 1, sys->sun);
+  glUniform4fv(p->u_place, 1, sys->place);
   glUniform1f(p->u_theme_age, sys->theme_t0 > 0 ? (float)(lw_now() - sys->theme_t0) : 1e6f);
   glUniform4fv(p->u_ptr, 1, v->pointer);
   glUniform4fv(p->u_sound, 1, f->sound);
@@ -2167,11 +2169,10 @@ int lw_wallpaper_redrawn(struct lw_wallpaper *wp, int r[][4], int max) { return 
 
 void lw_wallpaper_render(struct lw_wallpaper *wp, GLuint target_fbo, int w, int h, int base_w, int base_h,
                          const struct lw_view *view, struct lw_sys *sys) {
-  struct timespec ts;
   struct tm tm;
-  clock_gettime(CLOCK_REALTIME, &ts);
-  localtime_r(&ts.tv_sec, &tm);
-  float secs = tm.tm_hour * 3600.0f + tm.tm_min * 60.0f + tm.tm_sec + ts.tv_nsec * 1e-9f;
+  double dsecs;
+  lw_local_time(&tm, &dsecs);
+  float secs = (float)dsecs;
   struct frame_ctx f = {view, sys, {tm.tm_year + 1900.0f, (float)tm.tm_mon, (float)tm.tm_mday, secs}, secs / 3600.0f,
                         {0, 1e4f, 0, 0}, {(float)w, (float)h}};
   float amount = lw_wallpaper_sound(wp);

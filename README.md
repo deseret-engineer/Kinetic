@@ -6,7 +6,7 @@
 
 Live wallpapers, rendered glass and fluid motion, as modules you can switch off, swap out or build on.
 
-![Version 0.2.0](https://img.shields.io/badge/version-0.2.0-5b8def)
+![Version 0.2.1](https://img.shields.io/badge/version-0.2.1-5b8def)
 ![Status: early development](https://img.shields.io/badge/status-early%20development-e5a50a)
 ![License MIT](https://img.shields.io/badge/license-MIT-3fb68b)
 ![Hyprland 0.56](https://img.shields.io/badge/Hyprland-0.56-58e1ff)
@@ -52,8 +52,10 @@ module: switch off what you don't want, add more from a link, or write your own.
 
 - **34 live wallpapers** in your Omarchy theme's colors, reacting to sound or
   pausing when covered. **Omarchy** is the tour: Omarchy's mark in 3D over a
-  sea that mirrors it, under a sky where the sun rises and sets as it does
-  where you are today, with tonight's moon, clouds, rain or snow on the sea or
+  sea that mirrors it, under the real sky where you are, the view turning with
+  the sun by day and the moon by night (or looking one way): the sun
+  and the moon where they really are (the moon in its phase, NASA's map of it
+  on it) and the 9,096 brightest stars where they are tonight, with clouds, rain or snow on the sea or
   on a window, and storms, set by hand or live from the weather, with flat or
   volumetric clouds. On a workspace switch it fizzes into particles where it
   is, breaks into its blocks, turns, flips, dives or glitches (the whole picture
