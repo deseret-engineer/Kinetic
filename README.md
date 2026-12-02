@@ -123,9 +123,10 @@ you've removed (`omarchy pkg add ...`) and installs nothing itself.
 - **To run**: Omarchy's shell (Quickshell) hosts the widget and the app,
   Hyprland the plugin, systemd's user manager the engine's service;
   `notify-send` for notices, `curl` for live weather.
-- **On the network**, only when you ask for it (see below): Open-Meteo and
-  geo.omarchy.org for live weather and the sun's place, and the plugin's own
-  repository for updates.
+- **On the network** (see below): the plugin's own repository, for a daily
+  update check you can turn off; geo.omarchy.org, for roughly where you are,
+  while Omarchy's weather location has no coordinates; Open-Meteo, for weather
+  you set to live.
 
 Nothing else is downloaded or bundled; the notices for code Kinetic includes
 or follows are in [THIRD-PARTY.md](THIRD-PARTY.md).
@@ -167,15 +168,16 @@ folder:
   **Clear terminal backgrounds** writes a marked block into the current theme's
   terminal files, and motion writes Hyprland toggles. Turning a feature off,
   or removing Kinetic, takes each of these out again.
-- **No network** unless you ask for it. Setup downloads nothing. The app
-  checks for Kinetic updates once a day while it's open (Settings, the gear:
-  you can turn that off). A wallpaper whose clouds or rain you set to **live**
-  reads the weather every 20 minutes while it shows: `kinetic-wall-weather`
-  sends Open-Meteo the coordinates of Omarchy's weather location (or asks
-  geo.omarchy.org for them, as Omarchy's weather does). The sun is worked out
-  on your machine; for it the Omarchy wallpaper asks geo.omarchy.org where you
-  are once a week, and only while Omarchy's weather location has no
-  coordinates (until then it uses your time zone's).
+- **The network**: setup downloads nothing, and afterwards only these go
+  out. The app checks for Kinetic updates once a day while it's open
+  (Settings, the gear: you can turn that off). The Omarchy wallpaper (the
+  default) works the sun, the moon and the stars out on your machine for where
+  you are: from the coordinates of Omarchy's weather location, or, while it
+  has none, from asking geo.omarchy.org once a week, as Omarchy's own weather
+  panel does (your time zone's place until then). A wallpaper whose clouds or
+  rain you set to **live** reads the weather every 20 minutes while it shows:
+  `kinetic-wall-weather` sends Open-Meteo the coordinates of Omarchy's weather
+  location (or asks geo.omarchy.org for them).
 
 Setup runs again by itself after the plugin updates. Its log is
 `~/.local/state/kinetic/setup.log`, and `kinetic setup status` says whether
@@ -472,11 +474,16 @@ omarchy plugin remove deseret-engineer.kinetic
 Removing the plugin removes everything setup installed, a few seconds later:
 the engine and its service, the pill bar, the Hyprland plugin and files, the
 menu rows, the hooks and the commands. The bar goes back to Omarchy's.
-Your settings, wallpapers and added modules stay. To remove those too:
+Your settings, wallpapers and added modules stay. To remove those too, run
+this instead (it removes the plugin as well):
 
 ```bash
 kinetic uninstall --purge         # or ./uninstall.sh --purge in a clone
 ```
+
+Once the plugin is gone, the `kinetic` command is too; the settings left are in
+`~/.config/kinetic` and `~/.local/state/kinetic`, and added modules in
+`~/.local/share/kinetic-modules`.
 
 If the plugin's folder disappears while the shell isn't running, the cleanup
 happens at your next login instead: the engine's service won't start without
