@@ -189,7 +189,13 @@ Modules that need yours can list it in their `requires` with that link as the
 Keep a module to its own folder: no links (symlinks), under 4000 files, 5000
 files and folders together, and 64 MB. An archive is checked against these as
 its index is read, before anything is unpacked, and may itself be at most about
-80 MB. Kinetic refuses archives with paths that leave the folder.
+80 MB; a `.tar.xz` may need at most 72 MB of memory to unpack (any xz preset
+does), and a zip's entries must be stored, deflated or bzip2, unencrypted. A
+git link is checked the same way before it is checked out, and may be at most
+about 80 MB to download; Git LFS files are not fetched. Unpacking runs in a
+process of its own, held to 256 MB of memory and two minutes of processor
+time, so an archive made to exhaust either is refused. Kinetic refuses
+archives with paths that leave the folder.
 
 ## Trust
 

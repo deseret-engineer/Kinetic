@@ -7,6 +7,33 @@ anything may change between releases.
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-04
+
+### Security
+
+- Adding a module or a wallpaper from an `.tar.xz` archive holds the xz decoder
+  to 72 MB of memory. An xz file names its own dictionary size, up to 4 GiB,
+  and the decoder asked for that much before the limit on what it unpacks to
+  could apply. Every xz preset still unpacks (`-9` needs 65 MB); a bigger
+  dictionary is refused unread.
+- A zip is unpacked only if its entries are stored, deflated or bzip2: LZMA
+  names its own dictionary size the same way, with no way to limit it, so it
+  and newer methods are refused, as is an encrypted zip (with a message, where
+  it was an error).
+- A module or wallpaper from a git link is held to the limits before it is
+  checked out: what arrives is kept as one pack file of at most about 80 MB
+  (git runs under that file size limit), and the commit's files and folders are
+  counted, and links refused, from its tree. Before, the whole repository was
+  downloaded and checked out first. Git LFS files are not downloaded.
+- An archive is unpacked in a process of its own, which the kernel holds to
+  256 MB of memory, two minutes of processor time and files of at most about
+  80 MB (`prlimit`): whatever an archive leads the tar and zip readers or a
+  decoder to (a tar's extended headers could take over a gigabyte to hold while
+  staying inside every other limit), it ends there, refused. Git runs the same
+  way for a link (1 GB of memory), on one thread.
+- A tar archive's entries are counted again while they are unpacked, in case
+  the file changed after it was checked.
+
 ## [0.2.2] - 2026-12-02
 
 ### Security
@@ -579,7 +606,8 @@ The first release. Changed and Fixed are against `0.1.0-dev`.
 - The wlr-layer-shell protocol file had lost its authors' notice; it is
   restored, and the glass plugin's corner code carries Hyprland's.
 
-[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/deseret-engineer/Kinetic/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.3
 [0.2.2]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.2
 [0.2.1]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.1
 [0.2.0]: https://github.com/deseret-engineer/Kinetic/releases/tag/v0.2.0
