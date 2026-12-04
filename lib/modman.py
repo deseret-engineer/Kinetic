@@ -60,6 +60,7 @@ VERSION = re.compile(r"^(0|[1-9]\d*)(\.(0|[1-9]\d*)){0,2}"  # MAJOR, then MINOR 
                      r"(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?"  # -pre.release
                      r"(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")  # +build
 MAX_DEPTH = 8  # how deep dependencies may nest
+REFUSAL = "kinetic module: "  # begins the line a refusal is printed as
 
 
 class Refused(Exception):
@@ -401,7 +402,10 @@ def fetch(src, into, find=None):
     base = os.path.join(into, "src")
     record = {"source": src, "fetched": int(time.time())}
     if kind == "git":
-        record.update(clone(loc, ref, base))
+        try:
+            record.update(clone(loc, ref, base))
+        except subprocess.TimeoutExpired:
+            raise Refused(f"could not fetch {loc}: it took too long")
     elif kind == "dir":
         check_tree(loc)  # before copying: a folder too big is refused uncopied
         shutil.copytree(loc, base, symlinks=True, ignore=shutil.ignore_patterns(".git"))
@@ -414,19 +418,69 @@ def fetch(src, into, find=None):
 
 
 def clone(url, ref, dest):
-    """A shallow clone with no hooks, no submodules and no password prompt -> {commit, ref}."""
+    """A shallow clone with no hooks, no submodules and no password prompt, held to the limits -> {commit, ref}.
+    What arrives is kept as one pack file no bigger than MAX_ARCHIVE (the file size limit git runs under), and
+    the commit's tree is counted against the limits before any of it is checked out. Git itself runs under
+    the kernel's limits (`limited`): an object in a pack names its own size, and git takes that much memory."""
     if not shutil.which("git"):
         raise Refused("needs git (omarchy pkg add git)")
-    cmd = ["git", "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--depth", "1", "--no-recurse-submodules"]
+    # No hooks, one thread unpacking, files over the limit never held in memory whole, and no filter
+    # downloading more on checkout (Git LFS, if the user has it set up).
+    git = limited(["git", "-c", "core.hooksPath=/dev/null", "-c", "pack.threads=1",
+                   "-c", f"core.bigFileThreshold={MAX_BYTES}"], GIT_MEMORY)
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_LFS_SKIP_SMUDGE="1")
+    cmd = git + ["-c", "fetch.unpackLimit=1",  # always one pack file, never loose objects: one file to bound
+                 "clone", "--quiet", "--depth", "1", "--no-recurse-submodules", "--no-checkout"]
     if ref:
         cmd += ["--branch", ref]
-    r = subprocess.run(cmd + ["--", url, dest], capture_output=True, text=True, timeout=180,
-                       env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    r = subprocess.run(cmd + ["--", url, dest], capture_output=True, text=True, timeout=180, env=env)
     if r.returncode:
+        # git says little when its pack writer dies at a limit (the file's size, or memory)
+        if "index-pack" in r.stderr or "ut of memory" in r.stderr:
+            raise Refused(f"could not fetch {url}: it is too big (over about {round(MAX_ARCHIVE >> 20, -1)} MB to download) or broken")
         why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "git failed"
         raise Refused(f"could not fetch {url}: {why}")
-    head = subprocess.run(["git", "-C", dest, "rev-parse", "HEAD"], capture_output=True, text=True)
+    head = subprocess.run(git + ["-C", dest, "rev-parse", "--verify", "--quiet", "HEAD"], capture_output=True, text=True)
+    if head.returncode:
+        raise Refused(f"nothing to fetch at {url}: the repository is empty")
+    check_git_tree(git, dest, env)
+    r = subprocess.run(git + ["-C", dest, "checkout", "--quiet", "--force", "HEAD"], capture_output=True, text=True,
+                       timeout=180, env=env)
+    if r.returncode:
+        why = r.stderr.strip().splitlines()[-1] if r.stderr.strip() else "git failed"
+        raise Refused(f"could not unpack {url}: {why}")
     return {"commit": head.stdout.strip(), "ref": ref}
+
+
+def limited(cmd, memory):
+    """The command, run under the kernel's limits (prlimit, from util-linux): no file it writes grows past
+    MAX_ARCHIVE, its address space stays within `memory` and its processor time within MAX_SECONDS. What reads
+    fetched data runs this way, so a parser or decoder led astray fails there, whatever it was led to."""
+    if not shutil.which("prlimit"):
+        raise Refused("needs prlimit (omarchy pkg add util-linux)")
+    return ["prlimit", f"--fsize={MAX_ARCHIVE}", f"--as={memory}", f"--cpu={MAX_SECONDS}", "--"] + cmd
+
+
+def check_git_tree(git, repo, env):
+    """Counts a fetched commit's files and folders against the limits, and refuses links, before the checkout."""
+    limits = Limits()
+    with subprocess.Popen(git + ["-C", repo, "ls-tree", "-r", "-t", "-l", "HEAD"], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL, env=env) as p:
+        try:
+            for line in p.stdout:  # <mode> <type> <id> <size or ->\t<path>, a line an entry (odd paths are quoted)
+                fields = line.split(b"\t", 1)[0].split()
+                if len(fields) != 4:
+                    raise Refused("could not read what was fetched")
+                mode, kind, _, size = fields
+                if mode == b"120000":
+                    raise Refused("it may not contain links")
+                is_file = kind == b"blob"
+                limits.count(int(size) if is_file else 0, is_file=is_file)
+        except BaseException:
+            p.kill()  # at the first entry over the limits: the rest is never listed
+            raise
+    if p.returncode:
+        raise Refused("could not read what was fetched")
 
 
 def find_root(d, sub):
@@ -453,11 +507,26 @@ MAX_BYTES = 64 * 1024 * 1024  # the files' contents
 # The archive file itself, and what a tar may unpack to on the way: the contents, plus 3 KiB an entry
 # (its header, the padding to 512 bytes, a long name's extra header), plus a little.
 MAX_ARCHIVE = MAX_BYTES + MAX_ENTRIES * 3072 + (1 << 20)
+# The memory an xz decoder may ask for. An xz file names its own dictionary size, up to 4 GiB, and the decoder
+# takes that much before any output: this allows every xz preset (-9 needs 65 MiB) and refuses the rest.
+MAX_DECODER = 72 * 1024 * 1024
+# The kernel's limits on the processes that read what was fetched (`limited`): the address space of the one
+# unpacking an archive (Python, the decoder and what tarfile or zipfile keep of the index) and of git, and
+# the processor time of either.
+MAX_MEMORY = 256 * 1024 * 1024
+GIT_MEMORY = 1024 * 1024 * 1024
+MAX_SECONDS = 120
+TOO_HARD = "could not read that archive: it needs too much memory or time to unpack"
 TOO_BIG = f"too big (over {MAX_FILES} files, {MAX_ENTRIES} files and folders, or 64 MB)"
 
 ZIP_DIRECTORY_ENTRY = b"PK\x01\x02"  # begins each entry of a zip's central directory (its index)
 GZIP_MAGIC, BZIP2_MAGIC, XZ_MAGIC = b"\x1f\x8b", b"BZh", b"\xfd7zXZ\x00"
-ARCHIVE_ERRORS = (OSError, EOFError, ValueError, zipfile.BadZipFile, tarfile.TarError, lzma.LZMAError)
+# How a zip's entries may be packed. Stored and deflate need next to no memory (a 32 KiB window) and bzip2 a few
+# MiB at most; LZMA names its own dictionary size, which zipfile gives no way to limit, so it is refused, as is
+# anything newer.
+ZIP_METHODS = (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2)
+ARCHIVE_ERRORS = (OSError, EOFError, ValueError, NotImplementedError, RuntimeError,
+                  zipfile.BadZipFile, tarfile.TarError, lzma.LZMAError)
 
 
 class Limits:
@@ -491,7 +560,23 @@ def check_tree(root):
 
 
 def unpack_archive(kind, path, dest):
-    """Checks a zip or tar archive against the limits, then unpacks it into dest."""
+    """Checks a zip or tar archive against the limits, then unpacks it into dest: in a process of its own
+    (`modman.py unpack`, unpack_here) under the kernel's limits, so that whatever an archive leads tarfile,
+    zipfile or a decoder to, it ends there, within MAX_MEMORY and MAX_SECONDS."""
+    cmd = limited([sys.executable, "-B", os.path.abspath(__file__), "unpack", kind, path, dest], MAX_MEMORY)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=2 * MAX_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise Refused(TOO_HARD)
+    said = r.stderr.strip().splitlines()[-1:]
+    if r.returncode == 1 and said and said[0].startswith(REFUSAL):
+        raise Refused(said[0][len(REFUSAL):])
+    if r.returncode:
+        raise Refused(TOO_HARD)  # killed at a limit, or out of memory where nothing could say so
+
+
+def unpack_here(kind, path, dest):
+    """unpack_archive's work, in this process."""
     try:
         if os.path.getsize(path) > MAX_ARCHIVE:
             raise Refused(TOO_BIG)
@@ -499,6 +584,8 @@ def unpack_archive(kind, path, dest):
             unpack_zip(path, dest)
         else:
             unpack_tar(path, dest)
+    except MemoryError:
+        raise Refused(TOO_HARD)
     except ARCHIVE_ERRORS as e:
         raise Refused(f"could not read that archive: {e}")
 
@@ -515,23 +602,35 @@ def unpack_zip(path, dest):
             is_link = stat.S_ISLNK(info.external_attr >> 16)  # the Unix mode, kept in the high bits
             if name.startswith("/") or ".." in name.split("/") or is_link:
                 raise Refused(f"the archive has an unsafe entry: {name}")
+            if info.flag_bits & 1:
+                raise Refused(f"the archive is encrypted: {name}")
+            if info.compress_type not in ZIP_METHODS:
+                raise Refused(f"the archive is packed in a way Kinetic does not unpack (repack it as a plain zip): {name}")
             limits.count(info.file_size, is_file=not info.is_dir())
         z.extractall(dest)  # zipfile writes no more of an entry than its file_size
 
 
 def unpack_tar(path, dest):
-    # Read twice as a stream: first the entries alone, counted, then unpacked.
-    limits = Limits()
-    with open(path, "rb") as f, open_tar_stream(f) as tar:
+    # Read twice as a stream: first the entries alone, counted, then unpacked (counted again as they are:
+    # the file could have changed in between).
+    def counted(tar):
+        limits = Limits()
         for entry in tar:
             limits.count(entry.size if entry.isfile() else 0, is_file=entry.isfile())
+            yield entry
+
     with open(path, "rb") as f, open_tar_stream(f) as tar:
-        tar.extractall(dest, filter="data")  # refuses paths outside, absolute paths and links leading out
+        for _ in counted(tar):
+            pass
+    with open(path, "rb") as f, open_tar_stream(f) as tar:
+        # the data filter refuses paths outside, absolute paths and links leading out
+        tar.extractall(dest, members=counted(tar), filter="data")
 
 
 def open_tar_stream(f):
     """A tar archive (plain, gzip, bzip2 or xz) as a stream of entries, never unpacked past MAX_ARCHIVE bytes:
-    tarfile reads a long name or pax header whole, whatever size it claims."""
+    tarfile reads a long name or pax header whole, whatever size it claims. The decoders' own memory is
+    bounded too: gzip's and bzip2's by their formats (32 KiB and a few MiB), xz's by MAX_DECODER."""
     magic = f.read(len(XZ_MAGIC))
     f.seek(0)
     if magic.startswith(GZIP_MAGIC):
@@ -539,8 +638,49 @@ def open_tar_stream(f):
     elif magic.startswith(BZIP2_MAGIC):
         f = bz2.BZ2File(f)
     elif magic.startswith(XZ_MAGIC):
-        f = lzma.LZMAFile(f)
+        f = XZReader(f)
     return tarfile.open(fileobj=BoundedReader(f, MAX_ARCHIVE), mode="r|")
+
+
+class XZReader:
+    """Reads what an .xz file unpacks to, its decoder held to MAX_DECODER of memory (lzma.LZMAFile has no
+    such limit). Streams one after another, with zero padding between them, read as one, as xz does."""
+
+    def __init__(self, f):
+        self.f, self.decoder, self.ended = f, self.new_decoder(), False
+
+    @staticmethod
+    def new_decoder():
+        return lzma.LZMADecompressor(lzma.FORMAT_XZ, memlimit=MAX_DECODER)
+
+    def read(self, n=-1):
+        if n is None or n < 0:
+            n = MAX_ARCHIVE + 1  # all of it: BoundedReader refuses anything longer anyway
+        while not self.ended:
+            if self.decoder.eof:  # a stream ended: another may follow, after padding
+                data = self.decoder.unused_data.lstrip(b"\0")
+                while not data:
+                    chunk = self.f.read(1 << 16)
+                    if not chunk:
+                        self.ended = True
+                        return b""
+                    data = chunk.lstrip(b"\0")
+                self.decoder = self.new_decoder()
+            elif self.decoder.needs_input:
+                data = self.f.read(1 << 16)
+                if not data:
+                    raise EOFError("the xz data ends early")
+            else:
+                data = b""
+            try:
+                out = self.decoder.decompress(data, n)
+            except lzma.LZMAError as e:
+                if "emory" in str(e):  # "Memory usage limit exceeded": liblzma's LZMA_MEMLIMIT_ERROR
+                    raise Refused(f"its xz compression needs more than {MAX_DECODER >> 20} MB of memory to unpack")
+                raise
+            if out:
+                return out
+        return b""
 
 
 class BoundedReader:
@@ -819,6 +959,9 @@ def main(argv):
             if users:  # nothing at all when none: an empty line would read as one
                 print("\n".join(users))
             return 0
+        if cmd == "unpack" and len(args) == 4 and args[1] in ("zip", "tar"):  # unpack_archive's own process
+            unpack_here(args[1], args[2], args[3])
+            return 0
         if cmd == "validate" and len(args) == 2:
             d = os.path.abspath(args[1])
             m = load_manifest(d, builtin=d.startswith(BUILTIN + "/"))
@@ -828,7 +971,7 @@ def main(argv):
                   + (f", uses {', '.join(uses)} if there" if uses else "") + ")")
             return 0
     except Refused as e:
-        print(f"kinetic module: {e}", file=sys.stderr)
+        print(f"{REFUSAL}{e}", file=sys.stderr)
         return 1
     if cmd == "help":
         print(__doc__)
