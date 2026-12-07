@@ -1,0 +1,31 @@
+--- a/modules/wall/src/util.c
++++ b/modules/wall/src/util.c
+@@
+ /* The exit status from the end of the output, which is trimmed in place. */
+ static int finish(char *out, size_t n, char **text) {
+   out[n] = 0;
+   int status = -1;
+-  char *mark = strstr(out, "\036exit:");
+-  if (mark) {
+-    status = atoi(mark + 6);
+-    *mark = 0;
+-  }
++  char *mark = NULL, *p = out;
++  while ((p = strstr(p, "\036exit:"))) { /* use the last valid sentinel; command output may contain it */
++    char *end = NULL;
++    long v = strtol(p + 6, &end, 10);
++    if (end && end != p + 6) {
++      mark = p;
++      status = (int)v;
++      p = end;
++      continue;
++    }
++    p += 6;
++  }
++  if (mark) *mark = 0;
+   char *s = out;
+   while (*s == ' ' || *s == '\n') s++;
+   for (size_t len = strlen(s); len && (s[len - 1] == '\n' || s[len - 1] == ' '); len--) s[len - 1] = 0;
+   *text = s;
+   return status;
+ }

@@ -1,0 +1,31 @@
+--- a/lib/wallman.py
++++ b/lib/wallman.py
+@@
+ def remove(wid, yes=False):
+     if not ID.match(wid or ""):
+         raise Refused(f"no wallpaper id {wid!r}")
+     d = os.path.join(USER_DIR, wid)
+     if not is_wallpaper(d):
+         if wid in bundled_ids():
+             raise Refused(f"{wid} ships with Kinetic: only wallpapers you added can be removed")
+         raise Refused(f"you have no wallpaper called {wid}")
+     if not modman.confirm(f"Remove the wallpaper {wid} ({d})?", yes):
+         raise Refused("nothing removed")
+     # showing it now: move on first, so the screen is never left without one
+-    cur = subprocess.run([wall_bin(), "current"], capture_output=True, text=True)
+-    if cur.returncode == 0 and cur.stdout.strip() == wid:
+-        subprocess.run([wall_bin(), "next"], capture_output=True)
++    try:
++        exe = wall_bin()
++    except Refused:
++        exe = None
++    if exe:
++        try:
++            cur = subprocess.run([exe, "current"], capture_output=True, text=True, timeout=10)
++            if cur.returncode == 0 and cur.stdout.strip() == wid:
++                subprocess.run([exe, "next"], capture_output=True, timeout=10)
++        except (OSError, subprocess.SubprocessError):
++            # best-effort only: local removal should still work if the engine is unavailable
++            pass
+     shutil.rmtree(d)
+     return {"removed": wid}
