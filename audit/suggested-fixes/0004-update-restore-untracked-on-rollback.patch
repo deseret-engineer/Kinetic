@@ -1,0 +1,53 @@
+--- a/lib/update.py
++++ b/lib/update.py
+@@
+ def move_checkout(s):
+     """The plugin's checkout to the branch's newest commit: forward, or to another branch.
+     Never over changes or commits of its own. Undone if Omarchy's validator refuses it."""
+     b, latest = s["branch"], s["latest"]
+     here = git("rev-parse", "--abbrev-ref", "HEAD", cwd=KINETIC_HOME)
+     old = git("rev-parse", "HEAD", cwd=KINETIC_HOME)
+     if git("status", "--porcelain", "--untracked-files=no", cwd=KINETIC_HOME):
+         raise Failed(f"the plugin's folder has changes of its own ({KINETIC_HOME}): commit or undo them first")
+     if here == b and not ancestor(old, latest):
+         raise Failed(f"the plugin's {b} has commits the repository's {b} has not: left as it is")
+     # files git does not track (install.sh copies a working copy's new files) that the update
+     # brings too: the same ones are set aside for it, different ones are left alone and it stops
++    stash = []
+     for f in filter(None, git("ls-files", "-z", "--others", "--exclude-standard", cwd=KINETIC_HOME).split("\0")):
+         try:
+             theirs = git("rev-parse", f"{latest}:{f}", cwd=KINETIC_HOME)
+         except Failed:
+             continue  # not in the update: no clash
+         if git("hash-object", "--", f, cwd=KINETIC_HOME) != theirs:
+             raise Failed(f"the plugin's folder has its own {f}, which the update brings too: move it away first")
+-        os.remove(os.path.join(KINETIC_HOME, f))
+-    git("checkout", "--quiet", "-B", b, latest, cwd=KINETIC_HOME, timeout=300)
+-    err = validate(KINETIC_HOME)
+-    if err:  # back where it was
+-        if here != "HEAD":
+-            git("checkout", "--quiet", "-B", here, old, cwd=KINETIC_HOME, timeout=300)
+-        else:
+-            git("checkout", "--quiet", "--detach", old, cwd=KINETIC_HOME, timeout=300)
+-        raise Failed(f"Omarchy's plugin check refused {b} @ {latest[:7]}: {err}")
++        src = os.path.join(KINETIC_HOME, f)
++        bak = src + ".kinetic-update-backup"
++        os.replace(src, bak)
++        stash.append((src, bak))
++    try:
++        git("checkout", "--quiet", "-B", b, latest, cwd=KINETIC_HOME, timeout=300)
++        err = validate(KINETIC_HOME)
++        if err:  # back where it was
++            if here != "HEAD":
++                git("checkout", "--quiet", "-B", here, old, cwd=KINETIC_HOME, timeout=300)
++            else:
++                git("checkout", "--quiet", "--detach", old, cwd=KINETIC_HOME, timeout=300)
++            raise Failed(f"Omarchy's plugin check refused {b} @ {latest[:7]}: {err}")
++    except Exception:
++        for src, bak in stash:
++            if os.path.exists(bak) and not os.path.exists(src):
++                os.replace(bak, src)
++        raise
++    for _, bak in stash:
++        if os.path.exists(bak):
++            os.remove(bak)

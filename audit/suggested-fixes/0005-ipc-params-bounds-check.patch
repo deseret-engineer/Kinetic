@@ -1,0 +1,61 @@
+--- a/modules/wall/src/ipc.c
++++ b/modules/wall/src/ipc.c
+@@
+-  if (!strcmp(c, "params")) {
+-    size_t n = 0;
++  if (!strcmp(c, "params")) {
++    size_t n = 0;
++    #define APP(...) do { \
++      if (n >= len) { n = len - 1; break; } \
++      int _m = snprintf(out + n, len - n, __VA_ARGS__); \
++      if (_m < 0) { out[n] = 0; break; } \
++      n += (size_t)_m; \
++      if (n >= len) { n = len - 1; out[n] = 0; } \
++    } while (0)
+     for (struct lw_output *o = E.outputs; o; o = o->next) {
+       if (!o->wp) continue;
+       struct lw_wallpaper_info *info = lw_wallpaper_info(o->wp);
+       char v[32], d[32];
+       static const char *types[] = {"float", "int", "bool", "choice", "bits", "color", "text"};
+-      for (int i = 0; i < info->nparams && n + 256 < len; i++) {
++      for (int i = 0; i < info->nparams && n + 256 < len; i++) {
+         struct lw_param *p = &info->params[i];
+         lw_param_format(p, p->value, v);
+         lw_param_format(p, p->def, d);
+         if (p->type == LW_P_TEXT)
+-          n += (size_t)snprintf(out + n, len - n, "%-16s %-9s \"%s\" default \"%s\"", p->name, types[p->type], p->text[0], p->text[1]);
++          APP("%-16s %-9s \"%s\" default \"%s\"", p->name, types[p->type], p->text[0], p->text[1]);
+         else
+-          n += (size_t)snprintf(out + n, len - n, "%-16s %-9s %-8s default %s", p->name, types[p->type], v, d);
++          APP("%-16s %-9s %-8s default %s", p->name, types[p->type], v, d);
+         if (p->type == LW_P_CHOICE) {
+-          n += (size_t)snprintf(out + n, len - n, ", one of:");
+-          for (int k = 0; k < p->nopt; k++) n += (size_t)snprintf(out + n, len - n, " %d=%s", k, p->options[k]);
++          APP(", one of:");
++          for (int k = 0; k < p->nopt; k++) APP(" %d=%s", k, p->options[k]);
+         } else if (p->type == LW_P_FLOAT || p->type == LW_P_INT) {
+-          n += (size_t)snprintf(out + n, len - n, ", range %g..%g", p->min, p->max);
++          APP(", range %g..%g", p->min, p->max);
+         } else if (p->type == LW_P_BITS) {
+-          n += (size_t)snprintf(out + n, len - n, ", %d-bit mask", p->bits);
++          APP(", %d-bit mask", p->bits);
+         }
+-        n += (size_t)snprintf(out + n, len - n, "\n");
++        APP("\n");
+       }
+       for (int i = 0; i < info->npresets && n + 64 < len; i++)
+-        n += (size_t)snprintf(out + n, len - n, "%s%s", i ? ", " : "presets: ", info->presets[i].name);
+-      if (info->npresets) n += (size_t)snprintf(out + n, len - n, "\n");
+-      n += (size_t)snprintf(out + n, len - n, "@fps %g (default %g), @fps_active %g (default %g), @scale %g (default %g)\n",
++        APP("%s%s", i ? ", " : "presets: ", info->presets[i].name);
++      if (info->npresets) APP("\n");
++      APP("@fps %g (default %g), @fps_active %g (default %g), @scale %g (default %g)\n",
+             info->fps, info->def_fps, info->fps_active, info->def_fps_active, info->scale, info->def_scale);
+       break;
+     }
+-    if (!n) n = (size_t)snprintf(out, len, "(no wallpaper running)\n");
+-    return (int)n;
++    if (!n) n = (size_t)snprintf(out, len, "(no wallpaper running)\n");
++    #undef APP
++    return (int)(n >= len ? len - 1 : n);
+   }

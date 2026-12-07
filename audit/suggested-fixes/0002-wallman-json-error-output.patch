@@ -1,0 +1,11 @@
+--- a/lib/wallman.py
++++ b/lib/wallman.py
+@@
+ def fail(msg, want_json, not_wallpaper=False):
+     if want_json:
+-        print(json.dumps({"error": msg, "notWallpaper": not_wallpaper}))
+-    print(f"kinetic wall: {msg}", file=sys.stderr)
++        print(json.dumps({"error": msg, "notWallpaper": not_wallpaper}))
++    else:
++        print(f"kinetic wall: {msg}", file=sys.stderr)
+     return 1
